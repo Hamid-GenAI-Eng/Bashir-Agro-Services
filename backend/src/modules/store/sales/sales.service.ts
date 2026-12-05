@@ -17,7 +17,7 @@ import {
   toQtyNumber,
 } from '../../../shared/money/money.js';
 import { nextDocumentSequence } from '../../../shared/numbering/sequence.js';
-import { formatDisplayDate, toIsoDate } from '../../../shared/types/common.js';
+import { formatDisplayDate, resolveDocumentIsoDate, toIsoDate } from '../../../shared/types/common.js';
 import { DrizzleCustomersRepository } from '../customers/customers.repository.js';
 import { DrizzleProductsRepository } from '../products/products.repository.js';
 import type { StoredProduct } from '../products/products.types.js';
@@ -85,6 +85,54 @@ function toSaleDto(
     ...(header.dispatchRef ? { dispatchRef: header.dispatchRef } : {}),
     ...(header.notes ? { notes: header.notes } : {}),
     payments: payments.map(mapSalePaymentDto),
+  };
+}
+
+export function computeStoreSaleSummary(params: {
+  grossLines: string[];
+  lineDiscounts: string[];
+  clientDiscount: number;
+  clientSubtotalHint?: number | undefined;
+}): { subtotalStr: string; discountStr: string; totalAmountStr: string } {
+  const grossSubtotalDec = sumMoney(params.grossLines);
+  const sumLineDiscountsDec = sumMoney(params.lineDiscounts);
+  const inputDiscountStr = toDbMoney(params.clientDiscount, 'discount');
+  const inputDiscountDec = parseDecimal(inputDiscountStr);
+
+  let combinedDiscountDec: ReturnType<typeof parseDecimal>;
+
+  if (params.clientSubtotalHint !== undefined) {
+    const hintStr = toDbMoney(params.clientSubtotalHint, 'subtotal');
+    const hintDec = parseDecimal(hintStr);
+    const matchesGross = hintDec.minus(grossSubtotalDec).abs().lte(1);
+
+    if (matchesGross) {
+      // Frontend SaleFormPage sends subtotal = sum(qty * rate) and discount = lineDiscounts + overallDiscount.
+      if (inputDiscountDec.lt(sumLineDiscountsDec)) {
+        throw new ValidationError(
+          `Header discount (PKR ${inputDiscountStr}) cannot be less than sum of line discounts (PKR ${toDbMoney(sumLineDiscountsDec)}).`,
+        );
+      }
+      combinedDiscountDec = inputDiscountDec;
+    } else {
+      // Caller sent net subtotal hint alongside overall extra discount.
+      combinedDiscountDec = addMoney(sumLineDiscountsDec, inputDiscountDec);
+    }
+  } else {
+    // Direct API caller without subtotal hint: treat discount as overall invoice discount on top of line discounts.
+    combinedDiscountDec = addMoney(sumLineDiscountsDec, inputDiscountDec);
+  }
+
+  if (combinedDiscountDec.gt(grossSubtotalDec)) {
+    throw new ValidationError(
+      `Total discount (PKR ${toDbMoney(combinedDiscountDec)}) cannot exceed gross subtotal (PKR ${toDbMoney(grossSubtotalDec)}).`,
+    );
+  }
+
+  return {
+    subtotalStr: toDbMoney(grossSubtotalDec),
+    discountStr: toDbMoney(combinedDiscountDec),
+    totalAmountStr: toDbMoney(subMoney(grossSubtotalDec, combinedDiscountDec)),
   };
 }
 
@@ -171,7 +219,8 @@ export class SalesService {
     }
 
     const computedItems: SaveSaleItemData[] = [];
-    const lineTotals: string[] = [];
+    const grossLineTotals: string[] = [];
+    const lineDiscounts: string[] = [];
     const requiredByCode = new Map<string, ReturnType<typeof parseDecimal>>();
 
     for (const line of input.items) {
@@ -195,8 +244,10 @@ export class SalesService {
         );
       }
 
-      const lineTotalStr = toDbMoney(subMoney(grossLine, lineDiscountStr));
-      lineTotals.push(lineTotalStr);
+      const grossLineStr = toDbMoney(grossLine);
+      const lineTotalStr = toDbMoney(subMoney(grossLineStr, lineDiscountStr));
+      grossLineTotals.push(grossLineStr);
+      lineDiscounts.push(lineDiscountStr);
 
       const prevReq = requiredByCode.get(code) ?? parseDecimal(0);
       requiredByCode.set(code, prevReq.plus(parseDecimal(qtyStr)));
@@ -215,15 +266,14 @@ export class SalesService {
       });
     }
 
-    const saleDate = input.isoDate ?? toIsoDate(new Date());
-    const subtotalStr = toDbMoney(sumMoney(lineTotals));
-    const headerDiscountStr = toDbMoney(input.discount, 'discount');
-    if (compareDecimal(headerDiscountStr, subtotalStr) > 0) {
-      throw new ValidationError(
-        `Invoice discount (PKR ${headerDiscountStr}) cannot exceed subtotal (PKR ${subtotalStr}).`,
-      );
-    }
-    const totalAmountStr = toDbMoney(subMoney(subtotalStr, headerDiscountStr));
+    const saleDate = resolveDocumentIsoDate(input.isoDate, input.date);
+    const { subtotalStr, discountStr: headerDiscountStr, totalAmountStr } =
+      computeStoreSaleSummary({
+        grossLines: grossLineTotals,
+        lineDiscounts,
+        clientDiscount: input.discount,
+        clientSubtotalHint: input.subtotal,
+      });
 
     if (input.status === 'Draft') {
       const draftData = {

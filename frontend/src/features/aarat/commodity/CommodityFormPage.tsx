@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
-import { formatNumber, formatPKR } from '@/lib/formatters';
+import { formatNumber, formatPKR, todayIsoDate } from '@/lib/formatters';
 import { Commodity } from '@/types/domain';
 import { useToast } from '@/contexts/ToastContext';
 
@@ -32,7 +32,7 @@ export const CommodityFormPage: React.FC = () => {
   const [avgRate, setAvgRate] = useState('4200');
   const [refSaleRate, setRefSaleRate] = useState('4550');
   const [availMann, setAvailMann] = useState('150');
-  const [openingDate, setOpeningDate] = useState('2026-12-03');
+  const [openingDate, setOpeningDate] = useState(() => todayIsoDate());
 
   useEffect(() => {
     if (existing) {

@@ -20,7 +20,7 @@ import {
   toQtyNumber,
 } from '../../../shared/money/money.js';
 import { nextDocumentSequence } from '../../../shared/numbering/sequence.js';
-import { formatDisplayDate, toIsoDate } from '../../../shared/types/common.js';
+import { formatDisplayDate, resolveDocumentIsoDate, toIsoDate } from '../../../shared/types/common.js';
 import { DrizzleCommoditiesRepository } from '../commodities/commodities.repository.js';
 import { DrizzleFarmersRepository } from '../farmers/farmers.repository.js';
 import {
@@ -209,7 +209,7 @@ export class AaratPurchasesService {
       throw new ConflictError(`Commodity ${commodity.code} is Inactive.`);
     }
 
-    const purchaseDate = input.isoDate ?? toIsoDate(new Date());
+    const purchaseDate = resolveDocumentIsoDate(input.isoDate, input.date);
     const commodityDisplayName = `${commodity.name} — ${commodity.variety}`;
 
     if (input.status === 'Draft') {

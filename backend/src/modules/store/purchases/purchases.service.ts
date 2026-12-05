@@ -18,7 +18,7 @@ import {
   toQtyNumber,
 } from '../../../shared/money/money.js';
 import { nextDocumentSequence } from '../../../shared/numbering/sequence.js';
-import { formatDisplayDate, toIsoDate } from '../../../shared/types/common.js';
+import { formatDisplayDate, resolveDocumentIsoDate, toIsoDate } from '../../../shared/types/common.js';
 import { DrizzleProductsRepository } from '../products/products.repository.js';
 import type { StoredProduct } from '../products/products.types.js';
 import { DrizzleSuppliersRepository } from '../suppliers/suppliers.repository.js';
@@ -214,10 +214,16 @@ export class PurchasesService {
       });
     }
 
-    const purchaseDate = input.isoDate ?? toIsoDate(new Date());
+    const purchaseDate = resolveDocumentIsoDate(input.isoDate, input.date);
     const subtotalStr = toDbMoney(sumMoney(lineTotals));
     const otherChargesStr = toDbMoney(input.otherCharges, 'otherCharges');
-    const totalAmountStr = toDbMoney(addMoney(subtotalStr, otherChargesStr));
+    const totalAmountDec = addMoney(subtotalStr, otherChargesStr);
+    if (totalAmountDec.lt(0)) {
+      throw new ValidationError(
+        `Net discount in otherCharges (${otherChargesStr}) cannot exceed purchase subtotal (${subtotalStr}).`,
+      );
+    }
+    const totalAmountStr = toDbMoney(totalAmountDec);
 
     if (input.status === 'Draft') {
       const draftHeaderData = {

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
 import { AaratDeduction } from '@/types/domain';
-import { formatNumber, formatPKR, roundPKR } from '@/lib/formatters';
+import { formatIsoToDisplayDate, formatNumber, formatPKR, roundPKR, todayIsoDate } from '@/lib/formatters';
 import { partySchema } from '@/lib/validators';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
@@ -32,7 +32,7 @@ export const AaratPurchaseFormPage: React.FC = () => {
 
   const [farmerCode, setFarmerCode] = useState('FRM-001');
   const [commodityCode, setCommodityCode] = useState('CMD-101');
-  const [purchaseDate, setPurchaseDate] = useState('2026-12-03');
+  const [purchaseDate, setPurchaseDate] = useState(() => todayIsoDate());
   const [vehicleRef, setVehicleRef] = useState('OKR-4412');
   const [lotRef, setLotRef] = useState('');
   const [weightUnit, setWeightUnit] = useState<'Mann' | 'KG' | 'Ton'>('Mann');
@@ -62,7 +62,7 @@ export const AaratPurchaseFormPage: React.FC = () => {
     if (existing) {
       setFarmerCode(existing.farmerCode);
       setCommodityCode(existing.commodityCode);
-      setPurchaseDate(existing.isoDate || '2026-12-03');
+      setPurchaseDate(existing.isoDate || todayIsoDate());
       setVehicleRef(existing.vehicleRef || '');
       setLotRef(existing.lotRef || '');
       setWeightUnit('Mann');
@@ -76,6 +76,18 @@ export const AaratPurchaseFormPage: React.FC = () => {
       setPayNotes(existing.notes || '');
     }
   }, [existing]);
+
+  useEffect(() => {
+    if (!editId && farmers.length > 0 && !farmers.some((f) => f.code === farmerCode)) {
+      setFarmerCode(farmers[0]!.code);
+    }
+  }, [editId, farmers, farmerCode]);
+
+  useEffect(() => {
+    if (!editId && commodities.length > 0 && !commodities.some((c) => c.code === commodityCode)) {
+      setCommodityCode(commodities[0]!.code);
+    }
+  }, [editId, commodities, commodityCode]);
 
   const selectedFarmer = useMemo(
     () => farmers.find((f) => f.code === farmerCode) ?? farmers[0],
@@ -110,7 +122,7 @@ export const AaratPurchaseFormPage: React.FC = () => {
 
   const buildPayload = (status: 'Posted' | 'Draft') => ({
     id: editId,
-    date: '03 Dec 2026',
+    date: formatIsoToDisplayDate(purchaseDate),
     isoDate: purchaseDate,
     farmerCode: selectedFarmer?.code || 'FRM-001',
     farmerName: selectedFarmer?.name || 'Haji Boota',
@@ -137,18 +149,27 @@ export const AaratPurchaseFormPage: React.FC = () => {
   });
 
   const handleSaveDraft = async () => {
-    await aaratService.savePurchase(buildPayload('Draft'));
-    await queryClient.invalidateQueries();
-    showToast('Aarat purchase saved as Draft', 'success');
-    navigate('/aarat/purchases');
+    try {
+      await aaratService.savePurchase(buildPayload('Draft'));
+      await queryClient.invalidateQueries();
+      showToast('Aarat purchase saved as Draft', 'success');
+      navigate('/aarat/purchases');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to save Aarat purchase draft', 'error');
+    }
   };
 
   const handleConfirmPost = async () => {
-    const saved = await aaratService.savePurchase(buildPayload('Posted'));
-    await queryClient.invalidateQueries();
-    setConfirmOpen(false);
-    showToast('Aarat Purchase posted! Commodity Stock and Farmer Khata updated.', 'success');
-    navigate(`/aarat/purchases/${saved.id}`);
+    try {
+      const saved = await aaratService.savePurchase(buildPayload('Posted'));
+      await queryClient.invalidateQueries();
+      setConfirmOpen(false);
+      showToast('Aarat Purchase posted! Commodity Stock and Farmer Khata updated.', 'success');
+      navigate(`/aarat/purchases/${saved.id}`);
+    } catch (err) {
+      setConfirmOpen(false);
+      showToast(err instanceof Error ? err.message : 'Unable to post Aarat purchase', 'error');
+    }
   };
 
   const handleAddFarmer = async (e: React.FormEvent) => {

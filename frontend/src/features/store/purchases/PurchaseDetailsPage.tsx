@@ -5,7 +5,7 @@ import { purchaseService } from '@/services/purchaseService';
 import { khataService } from '@/services/khataService';
 import { stockService } from '@/services/stockService';
 import { PaymentMethod } from '@/types/domain';
-import { formatPKR } from '@/lib/formatters';
+import { formatPKR, todayIsoDate } from '@/lib/formatters';
 import { paymentSchema } from '@/lib/validators';
 import { triggerBrowserPrint } from '@/lib/printUtils';
 import { useToast } from '@/contexts/ToastContext';
@@ -25,7 +25,7 @@ export const PurchaseDetailsPage: React.FC = () => {
   const moreRef = useRef<HTMLDivElement>(null);
 
   const [payAmount, setPayAmount] = useState('');
-  const [payDate, setPayDate] = useState('2026-12-03');
+  const [payDate, setPayDate] = useState(() => todayIsoDate());
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Bank Transfer');
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
@@ -103,24 +103,33 @@ export const PurchaseDetailsPage: React.FC = () => {
       setPayErr(parsed.error.issues[0]?.message || 'Invalid payment');
       return;
     }
-    await purchaseService.makePayment(purchase.id, {
-      amount: parsed.data.amount,
-      date: '03 Dec 2026',
-      method: parsed.data.method,
-      reference: parsed.data.reference,
-      notes: parsed.data.notes,
-    });
-    await queryClient.invalidateQueries();
-    setPayModalOpen(false);
-    showToast('Supplier payment recorded against purchase!', 'success');
+    try {
+      await purchaseService.makePayment(purchase.id, {
+        amount: parsed.data.amount,
+        date: parsed.data.date,
+        method: parsed.data.method,
+        reference: parsed.data.reference,
+        notes: parsed.data.notes,
+      });
+      await queryClient.invalidateQueries();
+      setPayModalOpen(false);
+      showToast('Supplier payment recorded against purchase!', 'success');
+    } catch (err) {
+      setPayErr(err instanceof Error ? err.message : 'Unable to record supplier payment');
+    }
   };
 
   const handleReverse = async () => {
-    await purchaseService.reverse(purchase.id);
-    await queryClient.invalidateQueries();
-    setReverseModalOpen(false);
-    showToast('Purchase reversed and inventory deducted', 'success');
-    navigate('/purchases');
+    try {
+      await purchaseService.reverse(purchase.id);
+      await queryClient.invalidateQueries();
+      setReverseModalOpen(false);
+      showToast('Purchase reversed and inventory deducted', 'success');
+      navigate('/purchases');
+    } catch (err) {
+      setReverseModalOpen(false);
+      showToast(err instanceof Error ? err.message : 'Unable to reverse purchase', 'error');
+    }
   };
 
   return (

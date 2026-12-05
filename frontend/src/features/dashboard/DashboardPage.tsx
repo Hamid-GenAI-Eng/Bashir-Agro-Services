@@ -64,26 +64,26 @@ export const DashboardPage: React.FC = () => {
   });
 
   const kpis = snapshot?.kpis ?? {
-    todaySales: 185500,
-    todayPurchases: 92000,
-    cashInHand: 245800,
-    customerReceivables: 680000,
-    supplierPayables: 325000,
-    estimatedNetProfit: 42500,
+    todaySales: 0,
+    todayPurchases: 0,
+    cashInHand: 0,
+    customerReceivables: 0,
+    supplierPayables: 0,
+    estimatedNetProfit: 0,
   };
 
   const storeSummary = snapshot?.storeSummary ?? {
-    todaySales: 65500,
-    stockValue: 1420000,
-    lowStockCount: 5,
-    customerOutstanding: 415000,
+    todaySales: 0,
+    stockValue: 0,
+    lowStockCount: 0,
+    customerOutstanding: 0,
   };
 
   const aaratSummary = snapshot?.aaratSummary ?? {
-    todayAaratSales: 120000,
-    todayFarmerPurchases: 85000,
-    totalCommodityKg: 48500,
-    farmerOutstanding: 210000,
+    todayAaratSales: 0,
+    todayFarmerPurchases: 0,
+    totalCommodityKg: 0,
+    farmerOutstanding: 0,
   };
 
   const chartData = snapshot?.chartSeries[chartPeriod] ?? [];

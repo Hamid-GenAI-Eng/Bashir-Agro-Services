@@ -16,7 +16,7 @@ export const savePurchaseSchema = z.object({
   date: z.string().trim().optional(),
   supplierCode: z.string().trim().min(1, 'Supplier is required.').max(40),
   items: z.array(purchaseLineInputSchema).min(1, 'At least one line item is required.').max(100),
-  otherCharges: z.coerce.number().min(0).max(999_999_999).optional().default(0),
+  otherCharges: z.coerce.number().min(-999_999_999).max(999_999_999).optional().default(0),
   paidAmount: z.coerce.number().min(0).max(999_999_999).optional().default(0),
   paymentMethod: paymentMethodSchema.optional().default('Cash'),
   paymentReference: z.string().trim().max(120).optional().default(''),

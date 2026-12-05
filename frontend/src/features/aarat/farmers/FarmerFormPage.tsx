@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
 import { partySchema } from '@/lib/validators';
+import { todayIsoDate } from '@/lib/formatters';
 import { useToast } from '@/contexts/ToastContext';
 
 export const FarmerFormPage: React.FC = () => {
@@ -29,7 +30,7 @@ export const FarmerFormPage: React.FC = () => {
   const [tehsil, setTehsil] = useState('Okara');
   const [notes, setNotes] = useState('');
   const [openingBalance, setOpeningBalance] = useState('0');
-  const [asOfDate, setAsOfDate] = useState('2026-12-03');
+  const [asOfDate, setAsOfDate] = useState(() => todayIsoDate());
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -59,15 +60,23 @@ export const FarmerFormPage: React.FC = () => {
       setErrMsg(parsed.error.issues[0]?.message || 'Please check farmer details');
       return;
     }
-    await aaratService.saveFarmer({
-      code: editCode,
-      name: parsed.data.name,
-      phone: parsed.data.phone,
-      village: parsed.data.villageOrAddress || 'Okara',
-      openingBalance: parsed.data.openingBalance,
-      status,
-      notes: parsed.data.notes,
-    });
+    try {
+      await aaratService.saveFarmer({
+        code: editCode,
+        name: parsed.data.name,
+        ...(fatherName.trim() ? { fatherName: fatherName.trim() } : {}),
+        ...(cnic.trim() ? { cnic: cnic.trim() } : {}),
+        phone: parsed.data.phone,
+        village: parsed.data.villageOrAddress || 'Okara',
+        ...(tehsil.trim() ? { tehsil: tehsil.trim() } : {}),
+        openingBalance: parsed.data.openingBalance,
+        status,
+        notes: parsed.data.notes,
+      });
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Unable to save farmer profile');
+      return;
+    }
     await queryClient.invalidateQueries();
     if (andAnother) {
       setName('');

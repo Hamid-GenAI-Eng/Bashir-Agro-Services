@@ -5,7 +5,7 @@ import { salesService } from '@/services/salesService';
 import { stockService } from '@/services/stockService';
 import { khataService } from '@/services/khataService';
 import { PaymentMethod, SaleItem } from '@/types/domain';
-import { formatPKR, roundPKR } from '@/lib/formatters';
+import { formatIsoToDisplayDate, formatPKR, roundPKR, todayIsoDate } from '@/lib/formatters';
 import { partySchema } from '@/lib/validators';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
@@ -46,7 +46,7 @@ export const SaleFormPage: React.FC = () => {
   const [selectedCustomerCode, setSelectedCustomerCode] = useState('CUS-001');
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
   const [customerQuery, setCustomerQuery] = useState('Muhammad Aslam — 0300-1234567');
-  const [saleDate, setSaleDate] = useState('2026-12-03');
+  const [saleDate, setSaleDate] = useState(() => todayIsoDate());
   const [reference, setReference] = useState('');
   const [notes, setNotes] = useState('');
   const [rows, setRows] = useState<DraftSaleRow[]>([
@@ -72,7 +72,7 @@ export const SaleFormPage: React.FC = () => {
     if (existingSale) {
       setSelectedCustomerCode(existingSale.customerCode);
       setCustomerQuery(`${existingSale.customerName} — ${existingSale.customerPhone}`);
-      setSaleDate(existingSale.isoDate || '2026-12-03');
+      setSaleDate(existingSale.isoDate || todayIsoDate());
       setNotes(existingSale.notes || '');
       setReceivedNow(existingSale.receivedAmount);
       setRows(
@@ -89,6 +89,31 @@ export const SaleFormPage: React.FC = () => {
       setOverallDiscount(Math.max(0, (existingSale.discount || 0) - itemDiscSum));
     }
   }, [existingSale]);
+
+  useEffect(() => {
+    if (!isEdit && customers.length > 0 && !customers.some((c) => c.code === selectedCustomerCode)) {
+      const first = customers[0]!;
+      setSelectedCustomerCode(first.code);
+      setCustomerQuery(`${first.name} — ${first.phone}`);
+    }
+  }, [isEdit, customers, selectedCustomerCode]);
+
+  useEffect(() => {
+    if (!isEdit && products.length > 0) {
+      setRows((prev) =>
+        prev.map((row) => {
+          if (products.some((p) => p.code === row.productCode)) return row;
+          const first = products[0]!;
+          return {
+            ...row,
+            productCode: first.code,
+            unit: first.unit || 'Bag',
+            rate: first.salePrice,
+          };
+        }),
+      );
+    }
+  }, [isEdit, products]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.code === selectedCustomerCode) ?? customers[0],
@@ -176,7 +201,7 @@ export const SaleFormPage: React.FC = () => {
 
     return {
       id: editId,
-      date: '03 Dec 2026',
+      date: formatIsoToDisplayDate(saleDate),
       isoDate: saleDate,
       customerCode: selectedCustomer?.code || 'CUS-001',
       customerName: selectedCustomer?.name || 'Muhammad Aslam',
@@ -216,18 +241,27 @@ export const SaleFormPage: React.FC = () => {
   };
 
   const handleSaveDraft = async () => {
-    await salesService.save(buildPayload('Draft'));
-    await queryClient.invalidateQueries();
-    showToast('Sale saved as Draft', 'success');
-    navigate('/sales');
+    try {
+      await salesService.save(buildPayload('Draft'));
+      await queryClient.invalidateQueries();
+      showToast('Sale saved as Draft', 'success');
+      navigate('/sales');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to save sale draft');
+    }
   };
 
   const handleConfirmPost = async () => {
-    await salesService.save(buildPayload('Posted'));
-    await queryClient.invalidateQueries();
-    setConfirmModalOpen(false);
-    showToast('Sale posted! Inventory and Customer Khata updated.', 'success');
-    navigate('/sales');
+    try {
+      await salesService.save(buildPayload('Posted'));
+      await queryClient.invalidateQueries();
+      setConfirmModalOpen(false);
+      showToast('Sale posted! Inventory and Customer Khata updated.', 'success');
+      navigate('/sales');
+    } catch (err) {
+      setConfirmModalOpen(false);
+      setFormError(err instanceof Error ? err.message : 'Unable to post sale');
+    }
   };
 
   const handleAddCustomerSubmit = async (e: React.FormEvent) => {

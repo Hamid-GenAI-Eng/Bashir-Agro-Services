@@ -3,7 +3,7 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { khataService } from '@/services/khataService';
 import { KhataLedgerEntry, PaymentMethod } from '@/types/domain';
-import { formatPKR } from '@/lib/formatters';
+import { formatPKR, todayIsoDate } from '@/lib/formatters';
 import { paymentSchema } from '@/lib/validators';
 import { triggerBrowserPrint } from '@/lib/printUtils';
 import { useToast } from '@/contexts/ToastContext';
@@ -44,13 +44,13 @@ export const SupplierKhataDetailPage: React.FC = () => {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
-  const [fromDate, setFromDate] = useState('2026-11-01');
-  const [toDate, setToDate] = useState('2026-12-03');
+  const [fromDate, setFromDate] = useState('2025-01-01');
+  const [toDate, setToDate] = useState(() => todayIsoDate());
   const [typeFilter, setTypeFilter] = useState('all');
   const [refSearch, setRefSearch] = useState('');
   const [appliedFilters, setAppliedFilters] = useState({
-    from: '2026-11-01',
-    to: '2026-12-03',
+    from: '2025-01-01',
+    to: todayIsoDate(),
     type: 'all',
     ref: '',
   });
@@ -62,7 +62,7 @@ export const SupplierKhataDetailPage: React.FC = () => {
   const [selectedTx, setSelectedTx] = useState<KhataLedgerEntry | null>(null);
 
   const [payAmt, setPayAmt] = useState('');
-  const [payDate, setPayDate] = useState('2026-12-03');
+  const [payDate, setPayDate] = useState(() => todayIsoDate());
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Cash');
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
@@ -161,18 +161,22 @@ export const SupplierKhataDetailPage: React.FC = () => {
       setPayErr(parsed.error.issues[0]?.message || 'Invalid payment');
       return;
     }
-    await khataService.makeSupplierPayment(supplier.code, {
-      amount: parsed.data.amount,
-      date: '03 Dec 2026',
-      method: parsed.data.method,
-      reference: parsed.data.reference,
-    });
-    await queryClient.invalidateQueries();
-    setPayOpen(false);
-    setPayAmt('');
-    setPayRef('');
-    setPayNotes('');
-    showToast('Supplier payment posted to Khata ledger!', 'success');
+    try {
+      await khataService.makeSupplierPayment(supplier.code, {
+        amount: parsed.data.amount,
+        date: parsed.data.date,
+        method: parsed.data.method,
+        reference: parsed.data.reference,
+      });
+      await queryClient.invalidateQueries();
+      setPayOpen(false);
+      setPayAmt('');
+      setPayRef('');
+      setPayNotes('');
+      showToast('Supplier payment posted to Khata ledger!', 'success');
+    } catch (err) {
+      setPayErr(err instanceof Error ? err.message : 'Unable to record supplier payment');
+    }
   };
 
   return (
@@ -492,13 +496,13 @@ export const SupplierKhataDetailPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setFromDate('2026-11-01');
-                setToDate('2026-12-03');
+                setFromDate('2025-01-01');
+                setToDate(todayIsoDate());
                 setTypeFilter('all');
                 setRefSearch('');
                 setAppliedFilters({
-                  from: '2026-11-01',
-                  to: '2026-12-03',
+                  from: '2025-01-01',
+                  to: todayIsoDate(),
                   type: 'all',
                   ref: '',
                 });

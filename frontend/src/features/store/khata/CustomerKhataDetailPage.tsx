@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { khataService } from '@/services/khataService';
 import { KhataLedgerEntry, PaymentMethod } from '@/types/domain';
-import { formatPKR } from '@/lib/formatters';
+import { formatPKR, todayIsoDate } from '@/lib/formatters';
 import { paymentSchema } from '@/lib/validators';
 import { triggerBrowserPrint } from '@/lib/printUtils';
 import { useToast } from '@/contexts/ToastContext';
@@ -48,13 +48,13 @@ export const CustomerKhataDetailPage: React.FC = () => {
   const [divisionScope, setDivisionScope] = useState<'all' | 'Agriculture Store' | 'Aarat Trading'>(
     'all',
   );
-  const [fromDate, setFromDate] = useState('2026-11-01');
-  const [toDate, setToDate] = useState('2026-12-03');
+  const [fromDate, setFromDate] = useState('2025-01-01');
+  const [toDate, setToDate] = useState(() => todayIsoDate());
   const [typeFilter, setTypeFilter] = useState('all');
   const [refSearch, setRefSearch] = useState('');
   const [appliedFilters, setAppliedFilters] = useState({
-    from: '2026-11-01',
-    to: '2026-12-03',
+    from: '2025-01-01',
+    to: todayIsoDate(),
     type: 'all',
     ref: '',
   });
@@ -66,7 +66,7 @@ export const CustomerKhataDetailPage: React.FC = () => {
   const [selectedTx, setSelectedTx] = useState<KhataLedgerEntry | null>(null);
 
   const [payAmt, setPayAmt] = useState('');
-  const [payDate, setPayDate] = useState('2026-12-03');
+  const [payDate, setPayDate] = useState(() => todayIsoDate());
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Cash');
   const [payDivision, setPayDivision] = useState<'Agriculture Store' | 'Aarat Trading'>(
     'Agriculture Store',
@@ -169,19 +169,23 @@ export const CustomerKhataDetailPage: React.FC = () => {
       setPayErr(parsed.error.issues[0]?.message || 'Invalid payment');
       return;
     }
-    await khataService.receiveCustomerPayment(customer.code, {
-      amount: parsed.data.amount,
-      date: '03 Dec 2026',
-      method: parsed.data.method,
-      division: payDivision,
-      reference: parsed.data.reference,
-    });
-    await queryClient.invalidateQueries();
-    setPayOpen(false);
-    setPayAmt('');
-    setPayRef('');
-    setPayNotes('');
-    showToast(`Received ${formatPKR(parsed.data.amount)} into Customer Khata!`, 'success');
+    try {
+      await khataService.receiveCustomerPayment(customer.code, {
+        amount: parsed.data.amount,
+        date: parsed.data.date,
+        method: parsed.data.method,
+        division: payDivision,
+        reference: parsed.data.reference,
+      });
+      await queryClient.invalidateQueries();
+      setPayOpen(false);
+      setPayAmt('');
+      setPayRef('');
+      setPayNotes('');
+      showToast(`Received ${formatPKR(parsed.data.amount)} into Customer Khata!`, 'success');
+    } catch (err) {
+      setPayErr(err instanceof Error ? err.message : 'Unable to record customer payment');
+    }
   };
 
   return (
@@ -546,13 +550,13 @@ export const CustomerKhataDetailPage: React.FC = () => {
               type="button"
               onClick={() => {
                 setDivisionScope('all');
-                setFromDate('2026-11-01');
-                setToDate('2026-12-03');
+                setFromDate('2025-01-01');
+                setToDate(todayIsoDate());
                 setTypeFilter('all');
                 setRefSearch('');
                 setAppliedFilters({
-                  from: '2026-11-01',
-                  to: '2026-12-03',
+                  from: '2025-01-01',
+                  to: todayIsoDate(),
                   type: 'all',
                   ref: '',
                 });

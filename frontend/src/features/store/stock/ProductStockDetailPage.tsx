@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { stockService } from '@/services/stockService';
-import { formatPKR } from '@/lib/formatters';
+import { formatPKR, todayIsoDate } from '@/lib/formatters';
 import { stockAdjustmentSchema } from '@/lib/validators';
 import { downloadCsv } from '@/lib/csvExport';
 import { triggerBrowserPrint } from '@/lib/printUtils';
@@ -35,7 +35,7 @@ export const ProductStockDetailPage: React.FC = () => {
   const [adjDirection, setAdjDirection] = useState<'increase' | 'decrease'>('increase');
   const [adjQty, setAdjQty] = useState('2');
   const [adjReason, setAdjReason] = useState('Physical Count Correction');
-  const [adjDate, setAdjDate] = useState('2026-12-03');
+  const [adjDate, setAdjDate] = useState(() => todayIsoDate());
   const [adjErr, setAdjErr] = useState<string | null>(null);
 
   const { data: product } = useQuery({

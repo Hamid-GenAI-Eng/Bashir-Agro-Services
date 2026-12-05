@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
 import { khataService } from '@/services/khataService';
-import { formatNumber, formatPKR, roundPKR } from '@/lib/formatters';
+import { formatIsoToDisplayDate, formatNumber, formatPKR, roundPKR, todayIsoDate } from '@/lib/formatters';
 import { partySchema } from '@/lib/validators';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
@@ -38,7 +38,7 @@ export const AaratSaleFormPage: React.FC = () => {
   });
 
   const [customerCode, setCustomerCode] = useState('CUS-002');
-  const [saleDate, setSaleDate] = useState('2026-12-03');
+  const [saleDate, setSaleDate] = useState(() => todayIsoDate());
   const [dispatchRef, setDispatchRef] = useState('');
   const [rows, setRows] = useState<SaleRow[]>([
     { id: 'r1', commodityCode: 'CMD-101', qty: 40, unit: 'Mann', rate: 4500, discount: 0 },
@@ -58,7 +58,7 @@ export const AaratSaleFormPage: React.FC = () => {
   useEffect(() => {
     if (existing) {
       setCustomerCode(existing.customerCode);
-      setSaleDate(existing.isoDate || '2026-12-03');
+      setSaleDate(existing.isoDate || todayIsoDate());
       setDispatchRef(existing.dispatchRef || '');
       setRows([
         {
@@ -75,6 +75,24 @@ export const AaratSaleFormPage: React.FC = () => {
       setNotes(existing.notes || '');
     }
   }, [existing]);
+
+  useEffect(() => {
+    if (!editId && customers.length > 0 && !customers.some((c) => c.code === customerCode)) {
+      setCustomerCode(customers[0]!.code);
+    }
+  }, [editId, customers, customerCode]);
+
+  useEffect(() => {
+    if (!editId && commodities.length > 0) {
+      setRows((prev) =>
+        prev.map((row) => {
+          if (commodities.some((c) => c.code === row.commodityCode)) return row;
+          const first = commodities[0]!;
+          return { ...row, commodityCode: first.code, rate: first.refSaleRatePerMann || row.rate };
+        }),
+      );
+    }
+  }, [editId, commodities]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.code === customerCode) ?? customers[0],
@@ -124,7 +142,7 @@ export const AaratSaleFormPage: React.FC = () => {
 
   const buildPayload = (status: 'Posted' | 'Draft') => ({
     id: editId,
-    date: '03 Dec 2026',
+    date: formatIsoToDisplayDate(saleDate),
     isoDate: saleDate,
     customerCode: selectedCustomer?.code || 'CUS-002',
     customerName: selectedCustomer?.name || 'Ali Traders',
@@ -152,18 +170,27 @@ export const AaratSaleFormPage: React.FC = () => {
   });
 
   const handleSaveDraft = async () => {
-    await aaratService.saveSale(buildPayload('Draft'));
-    await queryClient.invalidateQueries();
-    showToast('Aarat sale saved as Draft', 'success');
-    navigate('/aarat/sales');
+    try {
+      await aaratService.saveSale(buildPayload('Draft'));
+      await queryClient.invalidateQueries();
+      showToast('Aarat sale saved as Draft', 'success');
+      navigate('/aarat/sales');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to save Aarat sale draft', 'error');
+    }
   };
 
   const handleConfirmPost = async () => {
-    const saved = await aaratService.saveSale(buildPayload('Posted'));
-    await queryClient.invalidateQueries();
-    setConfirmOpen(false);
-    showToast('Aarat Sale posted! Commodity Stock and Aarat Customer Khata updated.', 'success');
-    navigate(`/aarat/sales/${saved.id}`);
+    try {
+      const saved = await aaratService.saveSale(buildPayload('Posted'));
+      await queryClient.invalidateQueries();
+      setConfirmOpen(false);
+      showToast('Aarat Sale posted! Commodity Stock and Aarat Customer Khata updated.', 'success');
+      navigate(`/aarat/sales/${saved.id}`);
+    } catch (err) {
+      setConfirmOpen(false);
+      showToast(err instanceof Error ? err.message : 'Unable to post Aarat sale', 'error');
+    }
   };
 
   const handleAddCustomer = async (e: React.FormEvent) => {

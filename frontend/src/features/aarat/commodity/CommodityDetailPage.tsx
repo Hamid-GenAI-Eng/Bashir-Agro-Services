@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
-import { formatNumber, formatPKR } from '@/lib/formatters';
+import { formatNumber, formatPKR, todayIsoDate } from '@/lib/formatters';
 import { stockAdjustmentSchema } from '@/lib/validators';
 import { downloadCsv } from '@/lib/csvExport';
 import { triggerBrowserPrint } from '@/lib/printUtils';
@@ -34,7 +34,7 @@ export const CommodityDetailPage: React.FC = () => {
   >('Reduce Stock (−)');
   const [adjQty, setAdjQty] = useState('5');
   const [adjReason, setAdjReason] = useState('Moisture Shrinkage / Dryage');
-  const [adjDate, setAdjDate] = useState('2026-12-03');
+  const [adjDate, setAdjDate] = useState(() => todayIsoDate());
   const [adjErr, setAdjErr] = useState<string | null>(null);
 
   const { data: commodity } = useQuery({

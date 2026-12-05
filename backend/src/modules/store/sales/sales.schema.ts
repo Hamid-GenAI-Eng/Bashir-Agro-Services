@@ -17,6 +17,7 @@ export const saveSaleSchema = z.object({
   date: z.string().trim().optional(),
   customerCode: z.string().trim().min(1, 'Customer is required.').max(40),
   items: z.array(saleLineInputSchema).min(1, 'At least one sale item is required.').max(100),
+  subtotal: z.coerce.number().min(0).max(999_999_999).optional(),
   discount: z.coerce.number().min(0).max(999_999_999).optional().default(0),
   receivedAmount: z.coerce.number().min(0).max(999_999_999).optional().default(0),
   paymentMethod: paymentMethodSchema.optional().default('Cash'),

@@ -5,7 +5,7 @@ import { purchaseService } from '@/services/purchaseService';
 import { stockService } from '@/services/stockService';
 import { khataService } from '@/services/khataService';
 import { PaymentMethod, PurchaseItem } from '@/types/domain';
-import { formatPKR, roundPKR } from '@/lib/formatters';
+import { formatIsoToDisplayDate, formatPKR, roundPKR, todayIsoDate } from '@/lib/formatters';
 import { partySchema } from '@/lib/validators';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
@@ -45,7 +45,7 @@ export const PurchaseFormPage: React.FC = () => {
   });
 
   const [supplierCode, setSupplierCode] = useState('SUP-001');
-  const [purchaseDate, setPurchaseDate] = useState('2026-12-03');
+  const [purchaseDate, setPurchaseDate] = useState(() => todayIsoDate());
   const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
   const [referenceNotes, setReferenceNotes] = useState('');
   const [discountAmount, setDiscountAmount] = useState(0);
@@ -68,7 +68,7 @@ export const PurchaseFormPage: React.FC = () => {
   useEffect(() => {
     if (existing) {
       setSupplierCode(existing.supplierCode);
-      setPurchaseDate(existing.isoDate || '2026-12-03');
+      setPurchaseDate(existing.isoDate || todayIsoDate());
       setOtherCharges(existing.otherCharges);
       setPaidNow(existing.paidAmount);
       setNotes(existing.notes || '');
@@ -83,6 +83,29 @@ export const PurchaseFormPage: React.FC = () => {
       );
     }
   }, [existing]);
+
+  useEffect(() => {
+    if (!editId && suppliers.length > 0 && !suppliers.some((s) => s.code === supplierCode)) {
+      setSupplierCode(suppliers[0]!.code);
+    }
+  }, [editId, suppliers, supplierCode]);
+
+  useEffect(() => {
+    if (!editId && !reorderProductCode && products.length > 0) {
+      setRows((prev) =>
+        prev.map((row) => {
+          if (products.some((p) => p.code === row.productCode)) return row;
+          const first = products[0]!;
+          return {
+            ...row,
+            productCode: first.code,
+            unit: first.unit || 'Bag',
+            rate: first.purchasePrice,
+          };
+        }),
+      );
+    }
+  }, [editId, reorderProductCode, products]);
 
   useEffect(() => {
     if (reorderProductCode && products.length) {
@@ -170,7 +193,7 @@ export const PurchaseFormPage: React.FC = () => {
 
     return {
       id: editId,
-      date: '03 Dec 2026',
+      date: formatIsoToDisplayDate(purchaseDate),
       isoDate: purchaseDate,
       supplierCode: selectedSupplier?.code || 'SUP-001',
       supplierName: selectedSupplier?.name || 'ABC Seeds',
@@ -187,18 +210,27 @@ export const PurchaseFormPage: React.FC = () => {
   };
 
   const handleSaveDraft = async () => {
-    await purchaseService.save(buildPayload('Draft'));
-    await queryClient.invalidateQueries();
-    showToast('Purchase saved as Draft', 'success');
-    navigate('/purchases');
+    try {
+      await purchaseService.save(buildPayload('Draft'));
+      await queryClient.invalidateQueries();
+      showToast('Purchase saved as Draft', 'success');
+      navigate('/purchases');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to save purchase draft', 'error');
+    }
   };
 
   const handleConfirmPost = async () => {
-    await purchaseService.save(buildPayload('Posted'));
-    await queryClient.invalidateQueries();
-    setConfirmOpen(false);
-    showToast('Purchase posted! Inventory and Supplier Khata updated.', 'success');
-    navigate('/purchases');
+    try {
+      await purchaseService.save(buildPayload('Posted'));
+      await queryClient.invalidateQueries();
+      setConfirmOpen(false);
+      showToast('Purchase posted! Inventory and Supplier Khata updated.', 'success');
+      navigate('/purchases');
+    } catch (err) {
+      setConfirmOpen(false);
+      showToast(err instanceof Error ? err.message : 'Unable to post purchase', 'error');
+    }
   };
 
   const handleAddSupplier = async (e: React.FormEvent) => {

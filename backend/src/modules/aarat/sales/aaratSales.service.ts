@@ -17,7 +17,7 @@ import {
   toMoneyNumber,
 } from '../../../shared/money/money.js';
 import { nextDocumentSequence } from '../../../shared/numbering/sequence.js';
-import { formatDisplayDate, toIsoDate } from '../../../shared/types/common.js';
+import { formatDisplayDate, resolveDocumentIsoDate, toIsoDate } from '../../../shared/types/common.js';
 import { DrizzleCustomersRepository } from '../../store/customers/customers.repository.js';
 import { DrizzleCommoditiesRepository } from '../commodities/commodities.repository.js';
 import type { AaratPaymentDto } from '../purchases/aaratPurchases.types.js';
@@ -167,7 +167,7 @@ export class AaratSalesService {
     }
 
     const totalAmountStr = toDbMoney(subMoney(grossDec, discountStr));
-    const saleDate = input.isoDate ?? toIsoDate(new Date());
+    const saleDate = resolveDocumentIsoDate(input.isoDate, input.date);
     const commodityDisplayName = `${commodity.name} — ${commodity.variety}`;
 
     if (input.status === 'Draft') {

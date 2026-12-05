@@ -24,8 +24,11 @@ export const aaratService = {
   async saveFarmer(payload: {
     code?: string;
     name: string;
+    fatherName?: string;
+    cnic?: string;
     phone: string;
     village: string;
+    tehsil?: string;
     openingBalance: number;
     status: 'Active' | 'Inactive';
     notes?: string;

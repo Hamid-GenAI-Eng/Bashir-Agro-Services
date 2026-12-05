@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
 import { PaymentMethod } from '@/types/domain';
-import { formatNumber, formatPKR } from '@/lib/formatters';
+import { formatNumber, formatPKR, todayIsoDate } from '@/lib/formatters';
 import { paymentSchema } from '@/lib/validators';
 import { triggerBrowserPrint } from '@/lib/printUtils';
 import { useToast } from '@/contexts/ToastContext';
@@ -23,7 +23,7 @@ export const AaratPurchaseDetailPage: React.FC = () => {
   const moreRef = useRef<HTMLDivElement>(null);
 
   const [payAmount, setPayAmount] = useState('');
-  const [payDate, setPayDate] = useState('2026-12-03');
+  const [payDate, setPayDate] = useState(() => todayIsoDate());
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Cash');
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
@@ -114,25 +114,34 @@ export const AaratPurchaseDetailPage: React.FC = () => {
       setPayErr(parsed.error.issues[0]?.message || 'Invalid payment');
       return;
     }
-    await aaratService.makePurchasePayment(purchase.id, {
-      amount: parsed.data.amount,
-      date: '03 Dec 2026',
-      method: parsed.data.method,
-      reference: parsed.data.reference || 'Farmer settlement',
-    });
-    await queryClient.invalidateQueries();
-    setPayModalOpen(false);
-    setPayRef('');
-    setPayNotes('');
-    showToast(`Recorded farmer payment of ${formatPKR(parsed.data.amount)}`, 'success');
+    try {
+      await aaratService.makePurchasePayment(purchase.id, {
+        amount: parsed.data.amount,
+        date: parsed.data.date,
+        method: parsed.data.method,
+        reference: parsed.data.reference || 'Farmer settlement',
+      });
+      await queryClient.invalidateQueries();
+      setPayModalOpen(false);
+      setPayRef('');
+      setPayNotes('');
+      showToast(`Recorded farmer payment of ${formatPKR(parsed.data.amount)}`, 'success');
+    } catch (err) {
+      setPayErr(err instanceof Error ? err.message : 'Unable to record farmer payment');
+    }
   };
 
   const handleReverse = async () => {
-    await aaratService.reversePurchase(purchase.id);
-    await queryClient.invalidateQueries();
-    setReverseModalOpen(false);
-    showToast('Aarat purchase reversed and commodity stock updated', 'success');
-    navigate('/aarat/purchases');
+    try {
+      await aaratService.reversePurchase(purchase.id);
+      await queryClient.invalidateQueries();
+      setReverseModalOpen(false);
+      showToast('Aarat purchase reversed and commodity stock updated', 'success');
+      navigate('/aarat/purchases');
+    } catch (err) {
+      setReverseModalOpen(false);
+      showToast(err instanceof Error ? err.message : 'Unable to reverse Aarat purchase', 'error');
+    }
   };
 
   return (

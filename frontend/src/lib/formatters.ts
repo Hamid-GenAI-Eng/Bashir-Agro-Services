@@ -34,3 +34,38 @@ export function kgToMaunds(kg: number): number {
 export function sanitizeText(input: string): string {
   return input.replace(/[<>]/g, '').trim();
 }
+
+const DISPLAY_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+export function todayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatIsoToDisplayDate(isoDate: string): string {
+  const trimmed = isoDate.trim().slice(0, 10);
+  const parts = trimmed.split('-');
+  if (parts.length !== 3) return isoDate;
+  const year = parts[0];
+  const monthIdx = Number(parts[1]) - 1;
+  const day = parts[2];
+  const monthLabel = DISPLAY_MONTHS[monthIdx];
+  if (!monthLabel || !day || !year) return isoDate;
+  return `${day} ${monthLabel} ${year}`;
+}

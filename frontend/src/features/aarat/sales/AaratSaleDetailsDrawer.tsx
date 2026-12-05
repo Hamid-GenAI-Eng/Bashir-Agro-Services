@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
 import { PaymentMethod } from '@/types/domain';
-import { formatNumber, formatPKR } from '@/lib/formatters';
+import { formatNumber, formatPKR, todayIsoDate } from '@/lib/formatters';
 import { paymentSchema } from '@/lib/validators';
 import { triggerBrowserPrint } from '@/lib/printUtils';
 import { useToast } from '@/contexts/ToastContext';
@@ -31,7 +31,7 @@ export const AaratSaleDetailsDrawer: React.FC<AaratSaleDetailsDrawerProps> = ({
   const moreRef = useRef<HTMLDivElement>(null);
 
   const [payAmt, setPayAmt] = useState('');
-  const [payDate, setPayDate] = useState('2026-12-03');
+  const [payDate, setPayDate] = useState(() => todayIsoDate());
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Bank Transfer');
   const [payRef, setPayRef] = useState('');
   const [payErr, setPayErr] = useState<string | null>(null);
@@ -82,24 +82,33 @@ export const AaratSaleDetailsDrawer: React.FC<AaratSaleDetailsDrawerProps> = ({
       setPayErr(parsed.error.issues[0]?.message || 'Invalid payment');
       return;
     }
-    await aaratService.receiveSalePayment(sale.id, {
-      amount: parsed.data.amount,
-      date: '03 Dec 2026',
-      method: parsed.data.method,
-      reference: parsed.data.reference || 'Aarat collection',
-    });
-    await queryClient.invalidateQueries();
-    setPayOpen(false);
-    setPayRef('');
-    showToast(`Recorded Aarat payment of ${formatPKR(parsed.data.amount)}`, 'success');
+    try {
+      await aaratService.receiveSalePayment(sale.id, {
+        amount: parsed.data.amount,
+        date: parsed.data.date,
+        method: parsed.data.method,
+        reference: parsed.data.reference || 'Aarat collection',
+      });
+      await queryClient.invalidateQueries();
+      setPayOpen(false);
+      setPayRef('');
+      showToast(`Recorded Aarat payment of ${formatPKR(parsed.data.amount)}`, 'success');
+    } catch (err) {
+      setPayErr(err instanceof Error ? err.message : 'Unable to record Aarat payment');
+    }
   };
 
   const handleReverse = async () => {
-    await aaratService.reverseSale(sale.id);
-    await queryClient.invalidateQueries();
-    setReverseOpen(false);
-    showToast('Aarat sale reversed', 'success');
-    onClose();
+    try {
+      await aaratService.reverseSale(sale.id);
+      await queryClient.invalidateQueries();
+      setReverseOpen(false);
+      showToast('Aarat sale reversed', 'success');
+      onClose();
+    } catch (err) {
+      setReverseOpen(false);
+      showToast(err instanceof Error ? err.message : 'Unable to reverse Aarat sale', 'error');
+    }
   };
 
   return (

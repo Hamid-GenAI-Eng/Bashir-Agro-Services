@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { salesService } from '@/services/salesService';
 import { khataService } from '@/services/khataService';
 import { PaymentMethod, SaleRecord } from '@/types/domain';
-import { formatPKR } from '@/lib/formatters';
+import { formatPKR, todayIsoDate } from '@/lib/formatters';
 import { paymentSchema } from '@/lib/validators';
 import { triggerBrowserPrint } from '@/lib/printUtils';
 import { useToast } from '@/contexts/ToastContext';
@@ -33,7 +33,7 @@ export const SaleDetailsDrawer: React.FC<SaleDetailsDrawerProps> = ({
 
   // Payment form state
   const [payAmount, setPayAmount] = useState('');
-  const [payDate, setPayDate] = useState('2026-12-03');
+  const [payDate, setPayDate] = useState(() => todayIsoDate());
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Cash');
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
@@ -98,24 +98,33 @@ export const SaleDetailsDrawer: React.FC<SaleDetailsDrawerProps> = ({
       setPayErr(parsed.error.issues[0]?.message || 'Invalid payment details');
       return;
     }
-    await salesService.receivePayment(sale.id, {
-      amount: parsed.data.amount,
-      date: '03 Dec 2026',
-      method: parsed.data.method,
-      reference: parsed.data.reference,
-      notes: parsed.data.notes,
-    });
-    await queryClient.invalidateQueries();
-    setReceiveModalOpen(false);
-    showToast(`Received ${formatPKR(parsed.data.amount)} payment!`, 'success');
+    try {
+      await salesService.receivePayment(sale.id, {
+        amount: parsed.data.amount,
+        date: parsed.data.date,
+        method: parsed.data.method,
+        reference: parsed.data.reference,
+        notes: parsed.data.notes,
+      });
+      await queryClient.invalidateQueries();
+      setReceiveModalOpen(false);
+      showToast(`Received ${formatPKR(parsed.data.amount)} payment!`, 'success');
+    } catch (err) {
+      setPayErr(err instanceof Error ? err.message : 'Unable to record sale payment');
+    }
   };
 
   const handleConfirmReverse = async () => {
-    await salesService.reverse(sale.id);
-    await queryClient.invalidateQueries();
-    setReverseModalOpen(false);
-    showToast('Sale reversed and stock restored', 'success');
-    onClose();
+    try {
+      await salesService.reverse(sale.id);
+      await queryClient.invalidateQueries();
+      setReverseModalOpen(false);
+      showToast('Sale reversed and stock restored', 'success');
+      onClose();
+    } catch (err) {
+      setReverseModalOpen(false);
+      showToast(err instanceof Error ? err.message : 'Unable to reverse sale', 'error');
+    }
   };
 
   const renderPayBadge = (s: SaleRecord) => {
