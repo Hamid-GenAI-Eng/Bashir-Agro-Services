@@ -1,0 +1,169 @@
+import { ConflictError, NotFoundError } from '../../../core/errors/AppError.js';
+import {
+  compareDecimal,
+  subMoney,
+  toDbMoney,
+  toMoneyNumber,
+} from '../../../shared/money/money.js';
+import { nextDocumentSequence } from '../../../shared/numbering/sequence.js';
+import {
+  deriveInitials,
+  formatDisplayDate,
+  toIsoDate,
+} from '../../../shared/types/common.js';
+import {
+  defaultSuppliersRepository,
+  type SuppliersRepository,
+} from './suppliers.repository.js';
+import type { CreateSupplierInput, MakeSupplierPaymentInput } from './suppliers.schema.js';
+import type { KhataLedgerEntryDto, StoredSupplier, SupplierDto } from './suppliers.types.js';
+
+export function toSupplierDto(row: StoredSupplier): SupplierDto {
+  const effectiveDate = row.lastTxDate ?? row.createdAt;
+  const isoDate = toIsoDate(effectiveDate);
+  return {
+    code: row.code,
+    initials: row.initials,
+    name: row.name,
+    contactPerson: row.contactPerson,
+    phone: row.phone,
+    address: row.address,
+    openingBalance: toMoneyNumber(row.openingBalance),
+    currentBalance: toMoneyNumber(row.currentBalance),
+    lastTx: formatDisplayDate(isoDate),
+    isoDate,
+    status: row.status,
+    notes: row.notes,
+  };
+}
+
+export class SuppliersService {
+  private readonly repo: SuppliersRepository;
+
+  constructor(repo: SuppliersRepository = defaultSuppliersRepository) {
+    this.repo = repo;
+  }
+
+  async list(options?: { search?: string | undefined; limit?: number; offset?: number }): Promise<SupplierDto[]> {
+    const rows = await this.repo.list(options);
+    return rows.map(toSupplierDto);
+  }
+
+  async getByCodeOrName(codeOrName: string): Promise<SupplierDto> {
+    const found = await this.repo.findByCodeOrName(codeOrName);
+    if (!found) {
+      throw new NotFoundError('Supplier not found.');
+    }
+    return toSupplierDto(found);
+  }
+
+  async create(input: CreateSupplierInput, recordedByName: string): Promise<SupplierDto> {
+    return this.repo.withTransaction(async (txRepo) => {
+      const db = txRepo.getDbExecutor();
+      const code = await nextDocumentSequence(db, 'SUP', { padLength: 3 });
+      const openingStr = toDbMoney(input.openingBalance, 'openingBalance');
+      const now = new Date();
+      const hasOpening = compareDecimal(openingStr, 0) > 0;
+
+      const created = await txRepo.create({
+        code,
+        initials: deriveInitials(input.name),
+        name: input.name,
+        contactPerson: input.contactPerson ?? null,
+        phone: input.phone,
+        address: input.address,
+        openingBalance: openingStr,
+        currentBalance: openingStr,
+        lastTxDate: hasOpening ? now : null,
+        status: input.status,
+        notes: input.notes ?? null,
+      });
+
+      if (hasOpening) {
+        await txRepo.createKhataEntry({
+          supplierId: created.id,
+          entryDate: toIsoDate(now),
+          referenceNo: code,
+          entryType: 'Opening',
+          description: 'Opening payable balance',
+          debit: '0.00',
+          credit: openingStr,
+          runningBalance: openingStr,
+          method: null,
+          recordedByName,
+        });
+      }
+
+      return toSupplierDto(created);
+    });
+  }
+
+  async makePayment(
+    code: string,
+    input: MakeSupplierPaymentInput,
+    actor: { userId: string; userName: string },
+  ): Promise<SupplierDto> {
+    const paymentAmountStr = toDbMoney(input.amount, 'amount');
+
+    return this.repo.withTransaction(async (txRepo) => {
+      const supplier = await txRepo.findByCodeForUpdate(code);
+      if (!supplier) {
+        throw new NotFoundError('Supplier not found.');
+      }
+
+      if (compareDecimal(paymentAmountStr, supplier.currentBalance) > 0) {
+        throw new ConflictError(
+          `Payment of PKR ${paymentAmountStr} exceeds current supplier payable balance of PKR ${supplier.currentBalance}.`,
+        );
+      }
+
+      const newBalance = toDbMoney(subMoney(supplier.currentBalance, paymentAmountStr));
+      const paymentNo = await nextDocumentSequence(txRepo.getDbExecutor(), 'PAY', {
+        padLength: 4,
+      });
+
+      await txRepo.createPayment({
+        paymentNo,
+        supplierId: supplier.id,
+        purchaseId: null,
+        paymentDate: input.date,
+        amount: paymentAmountStr,
+        method: input.method,
+        reference: input.reference || paymentNo,
+        notes: input.notes ?? null,
+        recordedByUserId: actor.userId,
+        recordedByName: actor.userName,
+      });
+
+      await txRepo.createKhataEntry({
+        supplierId: supplier.id,
+        entryDate: input.date,
+        referenceNo: input.reference || paymentNo,
+        entryType: 'Payment',
+        description: `Payment made via ${input.method}`,
+        debit: paymentAmountStr,
+        credit: '0.00',
+        runningBalance: newBalance,
+        method: input.method,
+        recordedByName: actor.userName,
+      });
+
+      const updated = await txRepo.updateBalanceAndLastTx(
+        supplier.id,
+        newBalance,
+        new Date(`${input.date}T12:00:00Z`),
+      );
+      return toSupplierDto(updated);
+    });
+  }
+
+  async getLedger(codeOrName: string): Promise<KhataLedgerEntryDto[]> {
+    const supplier = await this.repo.findByCodeOrName(codeOrName);
+    if (!supplier) {
+      throw new NotFoundError('Supplier not found.');
+    }
+    return this.repo.listLedgerEntries(supplier.id, supplier.code);
+  }
+}
+
+export const defaultSuppliersService = new SuppliersService();

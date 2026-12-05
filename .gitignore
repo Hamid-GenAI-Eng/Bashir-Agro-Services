@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+
+# Environment & Secret Files (never commit credentials)
+.env
+.env.*
+!.env.example
+
+# Build, Bundle & TypeScript Cache
+dist/
+dist-ssr/
+build/
+*.tsbuildinfo
+
+# Vite & Tooling Caches
+.vite/
+.eslintcache
+.cache/
+.turbo/
+
+# Testing & Coverage Reports
+coverage/
+test-results/
+playwright-report/
+blob-report/
+
+# Logs & Runtime Artifacts
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Temp / Local Uploads / Certificates
+tmp/
+temp/
+*.tmp
+*.bak
+*.swp
+*.pem
+*.key
+
+# Editor & IDE Directories
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# OS Artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
