@@ -7,9 +7,11 @@ import { stockService } from '@/services/stockService';
 import { PaymentMethod } from '@/types/domain';
 import { formatPKR, todayIsoDate } from '@/lib/formatters';
 import { paymentSchema } from '@/lib/validators';
-import { triggerBrowserPrint } from '@/lib/printUtils';
+import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
+import { PrintPreviewModal } from '@/components/print/PrintPreviewModal';
+import { ThermalPurchaseReceipt } from '@/components/print/ThermalPurchaseReceipt';
 
 export const PurchaseDetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -17,11 +19,13 @@ export const PurchaseDetailsPage: React.FC = () => {
   const location = useLocation();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const { user } = useAuth();
 
   const openPayOnMount = Boolean((location.state as { openPay?: boolean } | null)?.openPay);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [payModalOpen, setPayModalOpen] = useState(false);
   const [reverseModalOpen, setReverseModalOpen] = useState(false);
+  const [receiptPrintOpen, setReceiptPrintOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
   const [payAmount, setPayAmount] = useState('');
@@ -194,7 +198,7 @@ export const PurchaseDetailsPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2.5 shrink-0 no-print">
             <button
               type="button"
-              onClick={() => triggerBrowserPrint()}
+              onClick={() => setReceiptPrintOpen(true)}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-light-surface text-light-on-surface border border-light-outline hover:bg-light-surface-variant whitespace-nowrap cursor-pointer"
             >
               <span className="material-symbols-outlined text-[18px] text-light-on-surface-variant">
@@ -233,7 +237,7 @@ export const PurchaseDetailsPage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setMoreMenuOpen(false);
-                      triggerBrowserPrint();
+                      setReceiptPrintOpen(true);
                     }}
                     className="w-full px-3.5 py-2 text-left font-body text-body-sm text-light-on-surface hover:bg-light-surface-variant flex items-center gap-2 cursor-pointer"
                   >
@@ -681,7 +685,7 @@ export const PurchaseDetailsPage: React.FC = () => {
                     <td className="px-5 py-3.5 text-right whitespace-nowrap no-print">
                       <button
                         type="button"
-                        onClick={() => triggerBrowserPrint()}
+                        onClick={() => setReceiptPrintOpen(true)}
                         className="px-2.5 py-1 rounded bg-light-surface border border-light-outline text-light-primary hover:bg-primary-99 font-label text-label-md cursor-pointer"
                       >
                         Receipt
@@ -975,6 +979,20 @@ export const PurchaseDetailsPage: React.FC = () => {
           received quantities from inventory and updates Supplier Khata.
         </p>
       </Modal>
+
+      <PrintPreviewModal
+        open={receiptPrintOpen}
+        onClose={() => setReceiptPrintOpen(false)}
+        title="Thermal Purchase Receipt (80mm)"
+        subtitle={`${purchase.id} · ${purchase.supplierName}`}
+        pageFormat="thermal"
+      >
+        <ThermalPurchaseReceipt
+          purchase={purchase}
+          supplier={supplier}
+          recordedBy={user?.name}
+        />
+      </PrintPreviewModal>
     </>
   );
 };

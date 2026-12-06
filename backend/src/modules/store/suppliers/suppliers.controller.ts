@@ -7,6 +7,7 @@ import {
   supplierPaymentParamSchema,
   type CreateSupplierInput,
   type MakeSupplierPaymentInput,
+  type UpdateSupplierInput,
 } from './suppliers.schema.js';
 import { defaultSuppliersService, type SuppliersService } from './suppliers.service.js';
 
@@ -38,6 +39,19 @@ export class SuppliersController {
     const input = req.body as CreateSupplierInput;
     const created = await this.service.create(input, auth.user.name);
     res.status(201).json(created);
+  };
+
+  update = async (req: Request, res: Response): Promise<void> => {
+    const params = getValidatedParams(res, supplierPaymentParamSchema);
+    const input = req.body as UpdateSupplierInput;
+    const updated = await this.service.update(params.code, input);
+    res.status(200).json(updated);
+  };
+
+  toggleStatus = async (_req: Request, res: Response): Promise<void> => {
+    const params = getValidatedParams(res, supplierPaymentParamSchema);
+    const updated = await this.service.toggleStatus(params.code);
+    res.status(200).json(updated);
   };
 
   makePayment = async (req: Request, res: Response): Promise<void> => {

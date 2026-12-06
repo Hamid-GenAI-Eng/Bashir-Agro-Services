@@ -65,7 +65,11 @@ export class ProductsService {
     return this.repo.listMovements(options);
   }
 
-  async createProduct(input: CreateProductInput, userId: string): Promise<ProductDto> {
+  async createProduct(
+    input: CreateProductInput,
+    userId: string,
+    options?: { allowInitialStock?: boolean },
+  ): Promise<ProductDto> {
     return this.repo.withTransaction(async (txRepo) => {
       const db = txRepo.getDbExecutor();
       const rawCode = input.code?.trim().toUpperCase();
@@ -79,7 +83,9 @@ export class ProductsService {
         throw new ConflictError(`Product code "${code}" already exists.`);
       }
 
-      const initialQtyStr = toDbQty(input.availableQty, 'availableQty');
+      const initialQtyStr = options?.allowInitialStock
+        ? toDbQty(input.availableQty, 'availableQty')
+        : '0.000';
       const created = await txRepo.createProduct({
         code,
         name: input.name,
@@ -152,32 +158,13 @@ export class ProductsService {
       }
 
       const currentQty = parseDecimal(product.availableQty, 'availableQty');
-      let nextQty = currentQty;
-      let qtyIn = parseDecimal(0);
-      let qtyOut = parseDecimal(0);
-
-      if (input.mode === 'Add Stock (+)') {
-        if (qtyDec.lte(0)) {
-          throw new ValidationError('Quantity added must be greater than zero.');
-        }
-        nextQty = currentQty.plus(qtyDec);
-        qtyIn = qtyDec;
-      } else if (input.mode === 'Reduce Stock (−)' || input.mode === 'Reduce Stock (-)') {
-        if (qtyDec.lte(0)) {
-          throw new ValidationError('Quantity reduced must be greater than zero.');
-        }
-        nextQty = currentQty.minus(qtyDec);
-        qtyOut = qtyDec;
-      } else {
-        // Set Exact Quantity
-        nextQty = qtyDec;
-        const diff = nextQty.minus(currentQty);
-        if (diff.gt(0)) {
-          qtyIn = diff;
-        } else if (diff.lt(0)) {
-          qtyOut = diff.abs();
-        }
+      if (qtyDec.lte(0)) {
+        throw new ValidationError('Quantity reduced must be greater than zero.');
       }
+
+      const nextQty = currentQty.minus(qtyDec);
+      const qtyIn = parseDecimal(0);
+      const qtyOut = qtyDec;
 
       if (nextQty.lt(0)) {
         throw new ConflictError(

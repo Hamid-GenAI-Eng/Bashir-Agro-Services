@@ -1975,17 +1975,14 @@ class MockStore {
 
   public adjustProductStock(
     productCode: string,
-    mode: 'Add Stock (+)' | 'Reduce Stock (−)' | 'Set Exact Quantity',
+    mode: 'Reduce Stock (−)',
     qty: number,
     reason: string,
   ): void {
     const prod = this.db.products.find((p) => p.code === productCode);
     if (!prod) throw new Error('Product not found');
     const prev = prod.availableQty;
-    let next: number;
-    if (mode === 'Add Stock (+)') next = prev + qty;
-    else if (mode === 'Reduce Stock (−)') next = Math.max(0, prev - qty);
-    else next = Math.max(0, qty);
+    const next = mode === 'Reduce Stock (−)' ? Math.max(0, prev - qty) : prev;
 
     const delta = next - prev;
     prod.availableQty = next;
@@ -2015,7 +2012,10 @@ class MockStore {
     phone: string;
     address: string;
     openingBalance: number;
+    openingAaratBalance?: number;
+    openingDate?: string;
     status: 'Active' | 'Inactive';
+    notes?: string;
   }): Customer {
     const code = `CUS-00${this.db.customers.length + 1}`;
     const c: Customer = {
@@ -2025,11 +2025,13 @@ class MockStore {
       phone: payload.phone,
       address: payload.address,
       openingStoreBalance: roundPKR(payload.openingBalance),
+      openingAaratBalance: roundPKR(payload.openingAaratBalance ?? 0),
       storeBalance: roundPKR(payload.openingBalance),
-      aaratBalance: 0,
-      lastTx: todayFormatted().display,
-      isoDate: todayFormatted().iso,
+      aaratBalance: roundPKR(payload.openingAaratBalance ?? 0),
+      lastTx: payload.openingDate || todayFormatted().display,
+      isoDate: payload.openingDate || todayFormatted().iso,
       status: payload.status,
+      notes: payload.notes,
     };
     this.db.customers = [c, ...this.db.customers];
     if (c.storeBalance > 0) {
@@ -2048,6 +2050,34 @@ class MockStore {
       });
     }
     return c;
+  }
+
+  public updateCustomer(
+    customerCode: string,
+    payload: {
+      name: string;
+      phone: string;
+      address: string;
+      status: 'Active' | 'Inactive';
+      notes?: string;
+    },
+  ): Customer {
+    const cust = this.db.customers.find((c) => c.code === customerCode);
+    if (!cust) throw new Error('Customer not found');
+    cust.name = payload.name;
+    cust.initials = makeInitials(payload.name);
+    cust.phone = payload.phone;
+    cust.address = payload.address;
+    cust.status = payload.status;
+    cust.notes = payload.notes;
+    return { ...cust };
+  }
+
+  public toggleCustomerStatus(customerCode: string): Customer {
+    const cust = this.db.customers.find((c) => c.code === customerCode);
+    if (!cust) throw new Error('Customer not found');
+    cust.status = cust.status === 'Active' ? 'Inactive' : 'Active';
+    return { ...cust };
   }
 
   public receiveCustomerPayment(
@@ -2085,26 +2115,61 @@ class MockStore {
 
   public addSupplier(payload: {
     name: string;
+    contactPerson?: string;
     phone: string;
     address: string;
     openingBalance: number;
+    openingDate?: string;
     status: 'Active' | 'Inactive';
+    notes?: string;
   }): Supplier {
     const code = `SUP-00${this.db.suppliers.length + 1}`;
     const s: Supplier = {
       code,
       initials: makeInitials(payload.name),
       name: payload.name,
+      contactPerson: payload.contactPerson,
       phone: payload.phone,
       address: payload.address,
       openingBalance: roundPKR(payload.openingBalance),
       currentBalance: roundPKR(payload.openingBalance),
-      lastTx: todayFormatted().display,
-      isoDate: todayFormatted().iso,
+      lastTx: payload.openingDate || todayFormatted().display,
+      isoDate: payload.openingDate || todayFormatted().iso,
       status: payload.status,
+      notes: payload.notes,
     };
     this.db.suppliers = [s, ...this.db.suppliers];
     return s;
+  }
+
+  public updateSupplier(
+    supplierCode: string,
+    payload: {
+      name: string;
+      contactPerson?: string;
+      phone: string;
+      address: string;
+      status: 'Active' | 'Inactive';
+      notes?: string;
+    },
+  ): Supplier {
+    const sup = this.db.suppliers.find((s) => s.code === supplierCode);
+    if (!sup) throw new Error('Supplier not found');
+    sup.name = payload.name;
+    sup.initials = makeInitials(payload.name);
+    sup.contactPerson = payload.contactPerson;
+    sup.phone = payload.phone;
+    sup.address = payload.address;
+    sup.status = payload.status;
+    sup.notes = payload.notes;
+    return { ...sup };
+  }
+
+  public toggleSupplierStatus(supplierCode: string): Supplier {
+    const sup = this.db.suppliers.find((s) => s.code === supplierCode);
+    if (!sup) throw new Error('Supplier not found');
+    sup.status = sup.status === 'Active' ? 'Inactive' : 'Active';
+    return { ...sup };
   }
 
   public makeSupplierPayment(
@@ -2367,17 +2432,14 @@ class MockStore {
 
   public adjustCommodityStock(
     commodityCode: string,
-    mode: 'Add Stock (+)' | 'Reduce Stock (−)' | 'Set Exact Quantity',
+    mode: 'Reduce Stock (−)',
     qtyMann: number,
     reason: string,
   ): void {
     const cmd = this.db.commodities.find((c) => c.code === commodityCode);
     if (!cmd) throw new Error('Commodity not found');
     const prev = cmd.availMann;
-    let next: number;
-    if (mode === 'Add Stock (+)') next = prev + qtyMann;
-    else if (mode === 'Reduce Stock (−)') next = Math.max(0, prev - qtyMann);
-    else next = Math.max(0, qtyMann);
+    let next = mode === 'Reduce Stock (−)' ? Math.max(0, prev - qtyMann) : prev;
     next = Math.round(next * 100) / 100;
     const delta = Math.round((next - prev) * 100) / 100;
     cmd.availMann = next;

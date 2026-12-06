@@ -6,29 +6,35 @@ import { khataService } from '@/services/khataService';
 import { PaymentMethod, SaleRecord } from '@/types/domain';
 import { formatPKR, todayIsoDate } from '@/lib/formatters';
 import { paymentSchema } from '@/lib/validators';
-import { triggerBrowserPrint } from '@/lib/printUtils';
+import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { Drawer } from '@/components/ui/Drawer';
 import { Modal } from '@/components/ui/Modal';
+import { PrintPreviewModal } from '@/components/print/PrintPreviewModal';
+import { ThermalStoreSaleReceipt } from '@/components/print/ThermalStoreSaleReceipt';
 
 interface SaleDetailsDrawerProps {
   saleId: string | null;
   openReceiveInitially?: boolean;
+  openPrintInitially?: boolean;
   onClose: () => void;
 }
 
 export const SaleDetailsDrawer: React.FC<SaleDetailsDrawerProps> = ({
   saleId,
   openReceiveInitially = false,
+  openPrintInitially = false,
   onClose,
 }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [receiveModalOpen, setReceiveModalOpen] = useState(false);
   const [reverseModalOpen, setReverseModalOpen] = useState(false);
+  const [receiptPrintOpen, setReceiptPrintOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
   // Payment form state
@@ -58,6 +64,12 @@ export const SaleDetailsDrawer: React.FC<SaleDetailsDrawerProps> = ({
       setReceiveModalOpen(true);
     }
   }, [openReceiveInitially, sale]);
+
+  useEffect(() => {
+    if (openPrintInitially && sale) {
+      setReceiptPrintOpen(true);
+    }
+  }, [openPrintInitially, sale]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -194,7 +206,7 @@ export const SaleDetailsDrawer: React.FC<SaleDetailsDrawerProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => triggerBrowserPrint()}
+                  onClick={() => setReceiptPrintOpen(true)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-light-surface border border-light-outline text-light-on-surface hover:bg-light-background font-label text-label-md cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-[16px] text-light-on-surface-variant">
@@ -219,7 +231,7 @@ export const SaleDetailsDrawer: React.FC<SaleDetailsDrawerProps> = ({
                         type="button"
                         onClick={() => {
                           setMoreMenuOpen(false);
-                          triggerBrowserPrint();
+                          setReceiptPrintOpen(true);
                         }}
                         className="w-full px-3.5 py-2 text-left font-body text-body-sm text-light-on-surface hover:bg-light-surface-variant flex items-center gap-2 cursor-pointer"
                       >
@@ -276,7 +288,7 @@ export const SaleDetailsDrawer: React.FC<SaleDetailsDrawerProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => triggerBrowserPrint()}
+                onClick={() => setReceiptPrintOpen(true)}
                 className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface hover:bg-light-background font-label text-label-md cursor-pointer"
               >
                 Print Invoice
@@ -771,6 +783,20 @@ export const SaleDetailsDrawer: React.FC<SaleDetailsDrawerProps> = ({
           quantities back into store stock and adjusts {sale.customerName}&apos;s Khata balance.
         </p>
       </Modal>
+
+      <PrintPreviewModal
+        open={receiptPrintOpen}
+        onClose={() => setReceiptPrintOpen(false)}
+        title={`Store Sale Receipt — ${sale.id}`}
+        subtitle="80mm thermal receipt formatted for ESC/POS & system thermal printers"
+        pageFormat="thermal"
+      >
+        <ThermalStoreSaleReceipt
+          sale={sale}
+          customer={customer}
+          recordedBy={user?.name}
+        />
+      </PrintPreviewModal>
     </>
   );
 };

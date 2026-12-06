@@ -2,8 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { khataService } from '@/services/khataService';
-import { formatPKR } from '@/lib/formatters';
-import { partySchema } from '@/lib/validators';
+import { formatPKR, todayIsoDate } from '@/lib/formatters';
+import { supplierPartySchema } from '@/lib/validators';
 import { useToast } from '@/contexts/ToastContext';
 import { RowContextMenu } from '@/components/ui/RowContextMenu';
 import { Pagination } from '@/components/ui/Pagination';
@@ -23,8 +23,13 @@ export const SuppliersKhataPage: React.FC = () => {
   const [addOpen, setAddOpen] = useState(false);
 
   const [newName, setNewName] = useState('');
+  const [newContactPerson, setNewContactPerson] = useState('');
   const [newPhone, setNewPhone] = useState('');
+  const [newAddress, setNewAddress] = useState('');
   const [newOpening, setNewOpening] = useState('0');
+  const [newOpeningDate, setNewOpeningDate] = useState(() => todayIsoDate());
+  const [newStatus, setNewStatus] = useState<'Active' | 'Inactive'>('Active');
+  const [newNotes, setNewNotes] = useState('');
   const [addErr, setAddErr] = useState<string | null>(null);
 
   const { data: suppliers = [] } = useQuery({
@@ -61,28 +66,43 @@ export const SuppliersKhataPage: React.FC = () => {
   const handleAddSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     setAddErr(null);
-    const parsed = partySchema.safeParse({
+    const parsed = supplierPartySchema.safeParse({
       name: newName,
+      contactPerson: newContactPerson,
       phone: newPhone,
-      villageOrAddress: '',
+      address: newAddress,
       openingBalance: newOpening,
+      status: newStatus,
+      notes: newNotes,
     });
     if (!parsed.success) {
       setAddErr(parsed.error.issues[0]?.message || 'Invalid supplier details');
       return;
     }
-    await khataService.addSupplier({
-      name: parsed.data.name,
-      phone: parsed.data.phone,
-      address: 'Okara, Punjab',
-      openingBalance: parsed.data.openingBalance,
-      status: 'Active',
-    });
+    try {
+      await khataService.addSupplier({
+        name: parsed.data.name,
+        ...(parsed.data.contactPerson ? { contactPerson: parsed.data.contactPerson } : {}),
+        phone: parsed.data.phone,
+        address: parsed.data.address,
+        openingBalance: parsed.data.openingBalance,
+        ...(parsed.data.openingBalance > 0 ? { openingDate: newOpeningDate } : {}),
+        status: parsed.data.status,
+        ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
+      });
+    } catch (err) {
+      setAddErr(err instanceof Error ? err.message : 'Unable to save supplier');
+      return;
+    }
     await queryClient.invalidateQueries();
     setAddOpen(false);
     setNewName('');
+    setNewContactPerson('');
     setNewPhone('');
+    setNewAddress('');
     setNewOpening('0');
+    setNewStatus('Active');
+    setNewNotes('');
     showToast('Supplier added to Khata list!', 'success');
   };
 
@@ -414,62 +434,149 @@ export const SuppliersKhataPage: React.FC = () => {
         open={addOpen}
         onClose={() => setAddOpen(false)}
         title="Add New Supplier"
-        maxWidthClass="max-w-md"
+        maxWidthClass="max-w-lg"
       >
-        <form onSubmit={handleAddSupplier} className="flex flex-col gap-4">
+        <form onSubmit={handleAddSupplier} className="flex flex-col gap-4" noValidate>
           {addErr && (
             <div className="px-3 py-2 rounded bg-error-95 text-error-30 font-body text-body-sm">
               {addErr}
             </div>
           )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-sup-name"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Supplier / Company Name <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-sup-name"
+                type="text"
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="e.g. Bayer CropScience"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-sup-contact"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Contact Person (Optional)
+              </label>
+              <input
+                id="new-sup-contact"
+                type="text"
+                value={newContactPerson}
+                onChange={(e) => setNewContactPerson(e.target.value)}
+                placeholder="e.g. Mian Tariq"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-sup-phone"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Phone Number <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-sup-phone"
+                type="tel"
+                required
+                value={newPhone}
+                onChange={(e) => setNewPhone(e.target.value)}
+                placeholder="0300-0000000"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-sup-status"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Account Status
+              </label>
+              <select
+                id="new-sup-status"
+                value={newStatus}
+                onChange={(e) => setNewStatus(e.target.value as 'Active' | 'Inactive')}
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
           <div>
             <label
-              htmlFor="new-sup-name"
+              htmlFor="new-sup-address"
               className="block font-label text-label-lg text-light-on-surface mb-1.5"
             >
-              Supplier Name <span className="text-error-30">*</span>
+              City / Mandi Address <span className="text-error-30">*</span>
             </label>
             <input
-              id="new-sup-name"
+              id="new-sup-address"
               type="text"
               required
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g. Bayer CropScience"
+              value={newAddress}
+              onChange={(e) => setNewAddress(e.target.value)}
+              placeholder="e.g. Grain Market Road, Okara"
               className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
             />
           </div>
-          <div>
-            <label
-              htmlFor="new-sup-phone"
-              className="block font-label text-label-lg text-light-on-surface mb-1.5"
-            >
-              Phone Number <span className="text-error-30">*</span>
-            </label>
-            <input
-              id="new-sup-phone"
-              type="tel"
-              required
-              value={newPhone}
-              onChange={(e) => setNewPhone(e.target.value)}
-              placeholder="0300-0000000"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-sup-opening"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Opening Balance (PKR)
+              </label>
+              <input
+                id="new-sup-opening"
+                type="number"
+                min={0}
+                value={newOpening}
+                onChange={(e) => setNewOpening(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-sup-open-date"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Opening Balance As-Of Date
+              </label>
+              <input
+                id="new-sup-open-date"
+                type="date"
+                value={newOpeningDate}
+                onChange={(e) => setNewOpeningDate(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
           </div>
           <div>
             <label
-              htmlFor="new-sup-opening"
+              htmlFor="new-sup-notes"
               className="block font-label text-label-lg text-light-on-surface mb-1.5"
             >
-              Opening Balance (PKR)
+              Notes (Optional)
             </label>
-            <input
-              id="new-sup-opening"
-              type="number"
-              min={0}
-              value={newOpening}
-              onChange={(e) => setNewOpening(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
+            <textarea
+              id="new-sup-notes"
+              rows={2}
+              value={newNotes}
+              onChange={(e) => setNewNotes(e.target.value)}
+              placeholder="Products supplied, payment terms..."
+              className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
             />
           </div>
           <div className="pt-2 flex items-center justify-end gap-2.5">

@@ -7,6 +7,7 @@ import {
   customerLedgerQuerySchema,
   type CreateCustomerInput,
   type ReceiveCustomerPaymentInput,
+  type UpdateCustomerInput,
 } from './customers.schema.js';
 import { defaultCustomersService, type CustomersService } from './customers.service.js';
 
@@ -38,6 +39,19 @@ export class CustomersController {
     const input = req.body as CreateCustomerInput;
     const created = await this.service.create(input, auth.user.name);
     res.status(201).json(created);
+  };
+
+  update = async (req: Request, res: Response): Promise<void> => {
+    const params = getValidatedParams(res, customerCodeParamSchema);
+    const input = req.body as UpdateCustomerInput;
+    const updated = await this.service.update(params.code, input);
+    res.status(200).json(updated);
+  };
+
+  toggleStatus = async (_req: Request, res: Response): Promise<void> => {
+    const params = getValidatedParams(res, customerCodeParamSchema);
+    const updated = await this.service.toggleStatus(params.code);
+    res.status(200).json(updated);
   };
 
   receivePayment = async (req: Request, res: Response): Promise<void> => {

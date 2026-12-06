@@ -1,11 +1,13 @@
-import { desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { getDb, withTransaction, type DbExecutor } from '../../../core/database/db.js';
 import {
   aaratCustomerKhataEntries,
   aaratCustomerPayments,
+  aaratSales,
   customers,
   storeCustomerKhataEntries,
   storeCustomerPayments,
+  storeSales,
 } from '../../../core/database/schema/index.js';
 import { toMoneyNumber } from '../../../shared/money/money.js';
 import { formatDisplayDate, toIsoDate } from '../../../shared/types/common.js';
@@ -16,6 +18,7 @@ import type {
   CreateCustomerRecordInput,
   CustomerDivision,
   StoredCustomer,
+  UpdateCustomerRecordInput,
 } from './customers.types.js';
 
 export interface CustomersRepository {
@@ -26,6 +29,9 @@ export interface CustomersRepository {
   findByCodeForUpdate(code: string): Promise<StoredCustomer | null>;
   findByIdForUpdate(id: string): Promise<StoredCustomer | null>;
   create(input: CreateCustomerRecordInput): Promise<StoredCustomer>;
+  updateMetadata(id: string, input: UpdateCustomerRecordInput): Promise<StoredCustomer>;
+  sumPostedUnpaidStoreSales(customerId: string): Promise<string>;
+  sumPostedUnpaidAaratSales(customerId: string): Promise<string>;
   updateStoreBalance(id: string, storeBalance: string, lastTxDate: Date): Promise<StoredCustomer>;
   updateAaratBalance(id: string, aaratBalance: string, lastTxDate: Date): Promise<StoredCustomer>;
   createStorePayment(input: CreateCustomerPaymentRecord): Promise<void>;
@@ -194,6 +200,48 @@ export class DrizzleCustomersRepository implements CustomersRepository {
       throw new Error('Failed to create customer record.');
     }
     return toStoredCustomer(created);
+  }
+
+  async updateMetadata(id: string, input: UpdateCustomerRecordInput): Promise<StoredCustomer> {
+    const rows = await this.db
+      .update(customers)
+      .set({
+        initials: input.initials,
+        name: input.name,
+        phone: input.phone,
+        address: input.address,
+        status: input.status,
+        notes: input.notes,
+        updatedAt: new Date(),
+      })
+      .where(eq(customers.id, id))
+      .returning();
+
+    const updated = rows[0];
+    if (!updated) {
+      throw new Error('Failed to update customer metadata.');
+    }
+    return toStoredCustomer(updated);
+  }
+
+  async sumPostedUnpaidStoreSales(customerId: string): Promise<string> {
+    const rows = await this.db
+      .select({
+        unpaid: sql<string>`COALESCE(SUM(${storeSales.totalAmount} - ${storeSales.receivedAmount}), '0.00')`,
+      })
+      .from(storeSales)
+      .where(and(eq(storeSales.customerId, customerId), eq(storeSales.status, 'Posted')));
+    return rows[0]?.unpaid ?? '0.00';
+  }
+
+  async sumPostedUnpaidAaratSales(customerId: string): Promise<string> {
+    const rows = await this.db
+      .select({
+        unpaid: sql<string>`COALESCE(SUM(${aaratSales.totalAmount} - ${aaratSales.receivedAmount}), '0.00')`,
+      })
+      .from(aaratSales)
+      .where(and(eq(aaratSales.customerId, customerId), eq(aaratSales.status, 'Posted')));
+    return rows[0]?.unpaid ?? '0.00';
   }
 
   async updateStoreBalance(

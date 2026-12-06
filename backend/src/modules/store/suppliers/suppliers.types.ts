@@ -64,6 +64,16 @@ export interface CreateSupplierRecordInput {
   notes: string | null;
 }
 
+export interface UpdateSupplierRecordInput {
+  initials: string;
+  name: string;
+  contactPerson: string | null;
+  phone: string;
+  address: string;
+  status: EntityStatus;
+  notes: string | null;
+}
+
 export interface CreateSupplierPaymentInput {
   paymentNo: string;
   supplierId: string;

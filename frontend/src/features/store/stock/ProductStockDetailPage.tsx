@@ -32,9 +32,8 @@ export const ProductStockDetailPage: React.FC = () => {
   const [page, setPage] = useState(1);
 
   // Adjustment modal fields
-  const [adjDirection, setAdjDirection] = useState<'increase' | 'decrease'>('increase');
-  const [adjQty, setAdjQty] = useState('2');
-  const [adjReason, setAdjReason] = useState('Physical Count Correction');
+  const [adjQty, setAdjQty] = useState('1');
+  const [adjReason, setAdjReason] = useState('Damaged / Spoilage');
   const [adjDate, setAdjDate] = useState(() => todayIsoDate());
   const [adjErr, setAdjErr] = useState<string | null>(null);
 
@@ -63,6 +62,24 @@ export const ProductStockDetailPage: React.FC = () => {
     return () => document.removeEventListener('click', onOut);
   }, [moreOpen]);
 
+  const availableMonths = useMemo(() => {
+    const months = new Set<string>();
+    movements.forEach((m) => {
+      const parts = m.date.trim().split(/\s+/);
+      if (parts.length === 3) months.add(`${parts[1]} ${parts[2]}`);
+    });
+    return Array.from(months);
+  }, [movements]);
+
+  const currentMonthLabel = useMemo(
+    () =>
+      new Date().toLocaleDateString('en-GB', {
+        month: 'short',
+        year: 'numeric',
+      }),
+    [],
+  );
+
   const filteredMovements = useMemo(() => {
     const q = refSearch.trim().toLowerCase();
     return movements.filter((m) => {
@@ -78,16 +95,15 @@ export const ProductStockDetailPage: React.FC = () => {
             ? m.type === 'Adjustment'
             : m.type === typeFilter);
       const okDate =
-        dateFilter === 'all' ||
-        (dateFilter === 'dec' && m.date.toLowerCase().includes('dec')) ||
-        (dateFilter === 'nov' && m.date.toLowerCase().includes('nov'));
+        dateFilter === 'all' || m.date.toLowerCase().includes(dateFilter.toLowerCase());
       const okPeriod =
         periodFilter === 'all' ||
-        (periodFilter === 'month' && m.date.toLowerCase().includes('dec')) ||
+        (periodFilter === 'month' &&
+          m.date.toLowerCase().includes(currentMonthLabel.toLowerCase())) ||
         periodFilter === '30d';
       return okQ && okType && okDate && okPeriod;
     });
-  }, [movements, refSearch, typeFilter, dateFilter, periodFilter]);
+  }, [movements, refSearch, typeFilter, dateFilter, periodFilter, currentMonthLabel]);
 
   const pageSize = 10;
   const pagedMovements = filteredMovements.slice((page - 1) * pageSize, page * pageSize);
@@ -121,9 +137,8 @@ export const ProductStockDetailPage: React.FC = () => {
   const handleAdjustSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdjErr(null);
-    const mode = adjDirection === 'increase' ? 'Add Stock (+)' : 'Reduce Stock (−)';
     const parsed = stockAdjustmentSchema.safeParse({
-      type: mode,
+      type: 'Reduce Stock (−)',
       quantity: adjQty,
       reason: adjReason,
     });
@@ -131,15 +146,19 @@ export const ProductStockDetailPage: React.FC = () => {
       setAdjErr(parsed.error.issues[0]?.message || 'Invalid adjustment');
       return;
     }
-    await stockService.adjustStock(
-      product.code,
-      parsed.data.type,
-      parsed.data.quantity,
-      parsed.data.reason,
-    );
-    await queryClient.invalidateQueries();
-    setAdjOpen(false);
-    showToast('Stock adjustment applied to ledger!', 'success');
+    try {
+      await stockService.adjustStock(
+        product.code,
+        'Reduce Stock (−)',
+        parsed.data.quantity,
+        parsed.data.reason,
+      );
+      await queryClient.invalidateQueries();
+      setAdjOpen(false);
+      showToast('Stock loss / shrinkage write-off applied to ledger!', 'success');
+    } catch (err) {
+      setAdjErr(err instanceof Error ? err.message : 'Unable to apply stock reduction');
+    }
   };
 
   const handleExportCsv = () => {
@@ -234,13 +253,16 @@ export const ProductStockDetailPage: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => setAdjOpen(true)}
+              onClick={() => {
+                setAdjErr(null);
+                setAdjOpen(true);
+              }}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-light-surface text-light-on-surface border border-light-outline hover:bg-light-surface-variant whitespace-nowrap cursor-pointer"
             >
               <span className="material-symbols-outlined text-[18px] text-light-on-surface-variant">
                 tune
               </span>
-              <span className="font-label text-label-lg">Stock Adjustment</span>
+              <span className="font-label text-label-lg">Damage / Loss Write-Off</span>
             </button>
 
             <div ref={moreRef} className="relative">
@@ -646,7 +668,7 @@ export const ProductStockDetailPage: React.FC = () => {
               >
                 <option value="all">All Posted History</option>
                 <option value="30d">Last 30 Days</option>
-                <option value="month">This Month (Dec 2026)</option>
+                <option value="month">This Month ({currentMonthLabel})</option>
               </select>
             </div>
           </div>
@@ -716,8 +738,11 @@ export const ProductStockDetailPage: React.FC = () => {
                   className="px-3 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-label text-label-md"
                 >
                   <option value="all">All Dates</option>
-                  <option value="dec">December 2026</option>
-                  <option value="nov">November 2026</option>
+                  {availableMonths.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
                 </select>
               </div>
             </header>
@@ -898,17 +923,15 @@ export const ProductStockDetailPage: React.FC = () => {
                 htmlFor="adj-direction"
                 className="block font-label text-label-lg text-light-on-surface mb-1.5"
               >
-                Direction
+                Adjustment Type
               </label>
-              <select
+              <input
                 id="adj-direction"
-                value={adjDirection}
-                onChange={(e) => setAdjDirection(e.target.value as 'increase' | 'decrease')}
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-              >
-                <option value="increase">Increase (+)</option>
-                <option value="decrease">Decrease (-)</option>
-              </select>
+                type="text"
+                readOnly
+                value="Reduce Stock (−)"
+                className="w-full px-3.5 py-2.5 rounded bg-light-background border border-light-outline text-light-on-surface-variant font-body text-body-md cursor-not-allowed"
+              />
             </div>
             <div>
               <label

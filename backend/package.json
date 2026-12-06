@@ -18,7 +18,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "seed:owner": "tsx scripts/seed-owner.ts",
-    "seed:demo": "tsx scripts/seed-demo.ts"
+    "seed:demo": "tsx scripts/seed-demo.ts",
+    "db:clean": "tsx scripts/reset-business-data.ts"
   },
   "keywords": [],
   "author": "",

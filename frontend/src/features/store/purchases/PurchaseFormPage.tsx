@@ -6,7 +6,7 @@ import { stockService } from '@/services/stockService';
 import { khataService } from '@/services/khataService';
 import { PaymentMethod, PurchaseItem } from '@/types/domain';
 import { formatIsoToDisplayDate, formatPKR, roundPKR, todayIsoDate } from '@/lib/formatters';
-import { partySchema } from '@/lib/validators';
+import { supplierPartySchema } from '@/lib/validators';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
 
@@ -50,19 +50,23 @@ export const PurchaseFormPage: React.FC = () => {
   const [referenceNotes, setReferenceNotes] = useState('');
   const [discountAmount, setDiscountAmount] = useState(0);
   const [otherCharges, setOtherCharges] = useState(0);
-  const [paidNow, setPaidNow] = useState(100000);
+  const [paidNow, setPaidNow] = useState(0);
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Cash');
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
   const [notes, setNotes] = useState('');
   const [rows, setRows] = useState<DraftPurchaseRow[]>([
-    { rowId: 'pr1', productCode: reorderProductCode || 'AGR-SD-101', qty: 30, unit: 'Bag', rate: 5000 },
+    { rowId: 'pr1', productCode: reorderProductCode || 'AGR-SD-101', qty: 1, unit: 'Bag', rate: 0 },
   ]);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [supplierModalOpen, setSupplierModalOpen] = useState(false);
   const [supName, setSupName] = useState('');
+  const [supContact, setSupContact] = useState('');
   const [supPhone, setSupPhone] = useState('');
+  const [supAddress, setSupAddress] = useState('');
+  const [supStatus, setSupStatus] = useState<'Active' | 'Inactive'>('Active');
+  const [supNotes, setSupNotes] = useState('');
   const [supErr, setSupErr] = useState<string | null>(null);
 
   useEffect(() => {
@@ -236,29 +240,42 @@ export const PurchaseFormPage: React.FC = () => {
   const handleAddSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     setSupErr(null);
-    const parsed = partySchema.safeParse({
+    const parsed = supplierPartySchema.safeParse({
       name: supName,
+      contactPerson: supContact,
       phone: supPhone,
-      villageOrAddress: '',
+      address: supAddress,
       openingBalance: 0,
+      status: supStatus,
+      notes: supNotes,
     });
     if (!parsed.success) {
       setSupErr(parsed.error.issues[0]?.message || 'Invalid supplier details');
       return;
     }
-    const created = await khataService.addSupplier({
-      name: parsed.data.name,
-      phone: parsed.data.phone,
-      address: '',
-      openingBalance: 0,
-      status: 'Active',
-    });
-    await queryClient.invalidateQueries({ queryKey: ['suppliers'] });
-    setSupplierCode(created.code);
-    setSupplierModalOpen(false);
-    setSupName('');
-    setSupPhone('');
-    showToast(`Supplier "${created.name}" added and selected`, 'success');
+    try {
+      const created = await khataService.addSupplier({
+        name: parsed.data.name,
+        ...(parsed.data.contactPerson ? { contactPerson: parsed.data.contactPerson } : {}),
+        phone: parsed.data.phone,
+        address: parsed.data.address,
+        openingBalance: 0,
+        status: parsed.data.status,
+        ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
+      });
+      await queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      setSupplierCode(created.code);
+      setSupplierModalOpen(false);
+      setSupName('');
+      setSupContact('');
+      setSupPhone('');
+      setSupAddress('');
+      setSupStatus('Active');
+      setSupNotes('');
+      showToast(`Supplier "${created.name}" added and selected`, 'success');
+    } catch (err) {
+      setSupErr(err instanceof Error ? err.message : 'Unable to save supplier');
+    }
   };
 
   return (
@@ -335,11 +352,13 @@ export const PurchaseFormPage: React.FC = () => {
               onChange={(e) => setSupplierCode(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary"
             >
-              {suppliers.map((s) => (
-                <option key={s.code} value={s.code}>
-                  {s.name} — {s.phone}
-                </option>
-              ))}
+              {suppliers
+                .filter((s) => s.status === 'Active' || s.code === supplierCode)
+                .map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.name} — {s.phone}
+                  </option>
+                ))}
             </select>
           </div>
 
@@ -482,11 +501,13 @@ export const PurchaseFormPage: React.FC = () => {
                       onChange={(e) => updateRow(row.rowId, { productCode: e.target.value })}
                       className="w-full px-3 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                     >
-                      {products.map((p) => (
-                        <option key={p.code} value={p.code}>
-                          {p.name} ({p.packing})
-                        </option>
-                      ))}
+                      {products
+                        .filter((p) => p.status === 'Active' || p.code === row.productCode)
+                        .map((p) => (
+                          <option key={p.code} value={p.code}>
+                            {p.name} ({p.packing})
+                          </option>
+                        ))}
                     </select>
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">
@@ -844,46 +865,116 @@ export const PurchaseFormPage: React.FC = () => {
         open={supplierModalOpen}
         onClose={() => setSupplierModalOpen(false)}
         title="Add New Supplier"
-        maxWidthClass="max-w-md"
+        maxWidthClass="max-w-lg"
       >
-        <form onSubmit={handleAddSupplier} className="flex flex-col gap-4">
+        <form onSubmit={handleAddSupplier} className="flex flex-col gap-4" noValidate>
           {supErr && (
             <div className="px-3 py-2 rounded bg-error-95 text-error-30 font-body text-body-sm">
               {supErr}
             </div>
           )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-sup-name"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Supplier Name <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-sup-name"
+                type="text"
+                required
+                value={supName}
+                onChange={(e) => setSupName(e.target.value)}
+                placeholder="e.g. Kissan Agri Traders"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-sup-contact"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Contact Person
+              </label>
+              <input
+                id="new-sup-contact"
+                type="text"
+                value={supContact}
+                onChange={(e) => setSupContact(e.target.value)}
+                placeholder="e.g. Mian Tariq"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-sup-phone"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Phone Number <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-sup-phone"
+                type="tel"
+                required
+                value={supPhone}
+                onChange={(e) => setSupPhone(e.target.value)}
+                placeholder="0300-0000000"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-sup-status"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Status
+              </label>
+              <select
+                id="new-sup-status"
+                value={supStatus}
+                onChange={(e) => setSupStatus(e.target.value as 'Active' | 'Inactive')}
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
           <div>
             <label
-              htmlFor="new-sup-name"
+              htmlFor="new-sup-addr"
               className="block font-label text-label-lg text-light-on-surface mb-1.5"
             >
-              Supplier Name
+              City / Mandi Address <span className="text-error-30">*</span>
             </label>
             <input
-              id="new-sup-name"
+              id="new-sup-addr"
               type="text"
               required
-              value={supName}
-              onChange={(e) => setSupName(e.target.value)}
-              placeholder="e.g. Kissan Agri Traders"
+              value={supAddress}
+              onChange={(e) => setSupAddress(e.target.value)}
+              placeholder="e.g. Grain Market Road, Okara"
               className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
             />
           </div>
           <div>
             <label
-              htmlFor="new-sup-phone"
+              htmlFor="new-sup-notes"
               className="block font-label text-label-lg text-light-on-surface mb-1.5"
             >
-              Phone Number
+              Notes (Optional)
             </label>
-            <input
-              id="new-sup-phone"
-              type="text"
-              required
-              value={supPhone}
-              onChange={(e) => setSupPhone(e.target.value)}
-              placeholder="0300-0000000"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+            <textarea
+              id="new-sup-notes"
+              rows={2}
+              value={supNotes}
+              onChange={(e) => setSupNotes(e.target.value)}
+              placeholder="Payment terms or remarks..."
+              className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
             />
           </div>
           <footer className="pt-3 border-t border-light-outline flex justify-end gap-2">

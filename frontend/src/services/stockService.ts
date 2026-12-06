@@ -36,7 +36,7 @@ export const stockService = {
 
   async adjustStock(
     productCode: string,
-    mode: 'Add Stock (+)' | 'Reduce Stock (−)' | 'Set Exact Quantity',
+    mode: 'Reduce Stock (−)',
     qty: number,
     reason: string,
   ): Promise<void> {

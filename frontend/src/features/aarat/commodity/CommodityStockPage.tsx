@@ -17,7 +17,6 @@ export const CommodityStockPage: React.FC = () => {
 
   const [adjOpen, setAdjOpen] = useState(false);
   const [adjCode, setAdjCode] = useState('CMD-101');
-  const [adjDir, setAdjDir] = useState<'Reduce Stock (−)' | 'Add Stock (+)'>('Reduce Stock (−)');
   const [adjQty, setAdjQty] = useState('5');
   const [adjReason, setAdjReason] = useState('Moisture Shrinkage / Dryage');
   const [adjErr, setAdjErr] = useState<string | null>(null);
@@ -84,7 +83,7 @@ export const CommodityStockPage: React.FC = () => {
     e.preventDefault();
     setAdjErr(null);
     const parsed = stockAdjustmentSchema.safeParse({
-      type: adjDir,
+      type: 'Reduce Stock (−)',
       quantity: adjQty,
       reason: adjReason,
     });
@@ -92,15 +91,19 @@ export const CommodityStockPage: React.FC = () => {
       setAdjErr(parsed.error.issues[0]?.message || 'Invalid adjustment');
       return;
     }
-    await aaratService.adjustCommodity(
-      adjCode,
-      parsed.data.type,
-      parsed.data.quantity,
-      parsed.data.reason,
-    );
-    await queryClient.invalidateQueries();
-    setAdjOpen(false);
-    showToast('Commodity stock adjustment saved', 'success');
+    try {
+      await aaratService.adjustCommodity(
+        adjCode,
+        'Reduce Stock (−)',
+        parsed.data.quantity,
+        parsed.data.reason,
+      );
+      await queryClient.invalidateQueries();
+      setAdjOpen(false);
+      showToast('Commodity shrinkage/loss write-off saved', 'success');
+    } catch (err) {
+      setAdjErr(err instanceof Error ? err.message : 'Unable to save stock write-off');
+    }
   };
 
   const resetFilters = () => {
@@ -127,19 +130,18 @@ export const CommodityStockPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => openAdjustFor()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-light-surface text-light-on-surface border border-light-outline hover:bg-light-surface-variant whitespace-nowrap transition-colors duration-state-change cursor-pointer"
+          <Link
+            to="/aarat/purchases/new"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-light-surface text-light-on-surface border border-light-outline hover:bg-light-surface-variant whitespace-nowrap transition-colors duration-state-change"
           >
             <span
               className="material-symbols-outlined text-[18px] text-light-on-surface-variant"
               aria-hidden="true"
             >
-              tune
+              scale
             </span>
-            <span className="font-label text-label-lg">Stock Adjustment</span>
-          </button>
+            <span className="font-label text-label-lg">Add Stock via Purchase</span>
+          </Link>
 
           <Link
             to="/aarat/commodities/new"
@@ -466,7 +468,7 @@ export const CommodityStockPage: React.FC = () => {
                             },
                             {
                               icon: 'tune',
-                              label: 'Stock Adjustment',
+                              label: 'Shrinkage / Loss Write-Off',
                               onClick: () => openAdjustFor(c.code),
                             },
                             {
@@ -498,11 +500,11 @@ export const CommodityStockPage: React.FC = () => {
         />
       </section>
 
-      {/* Stock Adjustment Modal */}
+      {/* Commodity Shrinkage / Loss Write-Off Modal (Reduce Only) */}
       <Modal
         open={adjOpen}
         onClose={() => setAdjOpen(false)}
-        title="Commodity Stock Adjustment"
+        title="Commodity Shrinkage / Loss Write-Off"
         maxWidthClass="max-w-md"
       >
         <form onSubmit={handleAdjustSubmit} className="flex flex-col gap-4">
@@ -535,19 +537,15 @@ export const CommodityStockPage: React.FC = () => {
                 htmlFor="adj-direction"
                 className="block font-label text-label-lg text-light-on-surface mb-1.5"
               >
-                Direction
+                Adjustment Type
               </label>
-              <select
+              <input
                 id="adj-direction"
-                value={adjDir}
-                onChange={(e) =>
-                  setAdjDir(e.target.value as 'Reduce Stock (−)' | 'Add Stock (+)')
-                }
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-              >
-                <option value="Reduce Stock (−)">Decrease (−)</option>
-                <option value="Add Stock (+)">Increase (+)</option>
-              </select>
+                type="text"
+                readOnly
+                value="Reduce Stock (−)"
+                className="w-full px-3.5 py-2.5 rounded bg-light-background border border-light-outline text-light-on-surface-variant font-body text-body-md cursor-not-allowed"
+              />
             </div>
             <div>
               <label

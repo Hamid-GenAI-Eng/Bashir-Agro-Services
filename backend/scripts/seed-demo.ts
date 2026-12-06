@@ -69,6 +69,7 @@ async function main(): Promise<void> {
         status: 'Active',
       },
       owner.id,
+      { allowInitialStock: true },
     );
     await defaultProductsService.createProduct(
       {
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
         status: 'Active',
       },
       owner.id,
+      { allowInitialStock: true },
     );
     await defaultProductsService.createProduct(
       {
@@ -99,6 +101,7 @@ async function main(): Promise<void> {
         status: 'Active',
       },
       owner.id,
+      { allowInitialStock: true },
     );
   }
 
@@ -176,6 +179,7 @@ async function main(): Promise<void> {
         status: 'Active',
       },
       owner.id,
+      { allowInitialStock: true },
     );
     await defaultCommoditiesService.save(
       {
@@ -191,6 +195,7 @@ async function main(): Promise<void> {
         status: 'Active',
       },
       owner.id,
+      { allowInitialStock: true },
     );
   }
 

@@ -18,7 +18,10 @@ export const khataService = {
     phone: string;
     address: string;
     openingBalance: number;
+    openingAaratBalance?: number;
+    openingDate?: string;
     status: 'Active' | 'Inactive';
+    notes?: string;
   }): Promise<Customer> {
     if (!USE_MOCK_ADAPTER) {
       return httpClient.request<Customer>('/khata/customers', {
@@ -27,6 +30,34 @@ export const khataService = {
       });
     }
     return mockStore.addCustomer(payload);
+  },
+
+  async updateCustomer(
+    customerCode: string,
+    payload: {
+      name: string;
+      phone: string;
+      address: string;
+      status: 'Active' | 'Inactive';
+      notes?: string;
+    },
+  ): Promise<Customer> {
+    if (!USE_MOCK_ADAPTER) {
+      return httpClient.request<Customer>(`/khata/customers/${customerCode}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return mockStore.updateCustomer(customerCode, payload);
+  },
+
+  async toggleCustomerStatus(customerCode: string): Promise<Customer> {
+    if (!USE_MOCK_ADAPTER) {
+      return httpClient.request<Customer>(`/khata/customers/${customerCode}/toggle-status`, {
+        method: 'PATCH',
+      });
+    }
+    return mockStore.toggleCustomerStatus(customerCode);
   },
 
   async receiveCustomerPayment(
@@ -70,10 +101,13 @@ export const khataService = {
 
   async addSupplier(payload: {
     name: string;
+    contactPerson?: string;
     phone: string;
     address: string;
     openingBalance: number;
+    openingDate?: string;
     status: 'Active' | 'Inactive';
+    notes?: string;
   }): Promise<Supplier> {
     if (!USE_MOCK_ADAPTER) {
       return httpClient.request<Supplier>('/khata/suppliers', {
@@ -82,6 +116,35 @@ export const khataService = {
       });
     }
     return mockStore.addSupplier(payload);
+  },
+
+  async updateSupplier(
+    supplierCode: string,
+    payload: {
+      name: string;
+      contactPerson?: string;
+      phone: string;
+      address: string;
+      status: 'Active' | 'Inactive';
+      notes?: string;
+    },
+  ): Promise<Supplier> {
+    if (!USE_MOCK_ADAPTER) {
+      return httpClient.request<Supplier>(`/khata/suppliers/${supplierCode}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return mockStore.updateSupplier(supplierCode, payload);
+  },
+
+  async toggleSupplierStatus(supplierCode: string): Promise<Supplier> {
+    if (!USE_MOCK_ADAPTER) {
+      return httpClient.request<Supplier>(`/khata/suppliers/${supplierCode}/toggle-status`, {
+        method: 'PATCH',
+      });
+    }
+    return mockStore.toggleSupplierStatus(supplierCode);
   },
 
   async makeSupplierPayment(

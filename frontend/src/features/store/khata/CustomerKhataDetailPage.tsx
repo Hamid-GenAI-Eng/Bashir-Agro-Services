@@ -2,13 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { khataService } from '@/services/khataService';
+import { salesService } from '@/services/salesService';
+import { aaratService } from '@/services/aaratService';
 import { KhataLedgerEntry, PaymentMethod } from '@/types/domain';
-import { formatPKR, todayIsoDate } from '@/lib/formatters';
-import { paymentSchema } from '@/lib/validators';
-import { triggerBrowserPrint } from '@/lib/printUtils';
+import { formatPKR, roundPKR, todayIsoDate } from '@/lib/formatters';
+import { customerPartySchema, paymentSchema } from '@/lib/validators';
+import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
 import { Pagination } from '@/components/ui/Pagination';
+import { PrintPreviewModal } from '@/components/print/PrintPreviewModal';
+import { A4CustomerKhataStatement } from '@/components/print/A4CustomerKhataStatement';
 
 const MONTH_MAP: Record<string, string> = {
   Jan: '01',
@@ -39,6 +43,7 @@ export const CustomerKhataDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const { user } = useAuth();
 
   const openPayOnMount = Boolean((location.state as { openPay?: boolean } | null)?.openPay);
 
@@ -62,8 +67,16 @@ export const CustomerKhataDetailPage: React.FC = () => {
   const [pageSize, setPageSize] = useState(10);
 
   const [payOpen, setPayOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [selectedTx, setSelectedTx] = useState<KhataLedgerEntry | null>(null);
+
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editAddr, setEditAddr] = useState('');
+  const [editStatus, setEditStatus] = useState<'Active' | 'Inactive'>('Active');
+  const [editNotes, setEditNotes] = useState('');
+  const [editErr, setEditErr] = useState<string | null>(null);
 
   const [payAmt, setPayAmt] = useState('');
   const [payDate, setPayDate] = useState(() => todayIsoDate());
@@ -85,12 +98,74 @@ export const CustomerKhataDetailPage: React.FC = () => {
     queryFn: () => khataService.listLedgerEntries('customer', code),
   });
 
+  const { data: allStoreSales = [] } = useQuery({
+    queryKey: ['sales'],
+    queryFn: () => salesService.list(),
+  });
+
+  const { data: allAaratSales = [] } = useQuery({
+    queryKey: ['aarat-sales'],
+    queryFn: () => aaratService.listSales(),
+  });
+
+  const unpaidStoreSales = useMemo(() => {
+    if (!customer) return [];
+    return allStoreSales
+      .filter(
+        (s) =>
+          s.customerCode === customer.code &&
+          s.status === 'Posted' &&
+          roundPKR(s.totalAmount) - roundPKR(s.receivedAmount) > 0,
+      )
+      .map((s) => ({
+        ...s,
+        remaining: Math.max(0, roundPKR(s.totalAmount) - roundPKR(s.receivedAmount)),
+      }));
+  }, [allStoreSales, customer]);
+
+  const unpaidAaratSales = useMemo(() => {
+    if (!customer) return [];
+    return allAaratSales
+      .filter(
+        (s) =>
+          s.customerCode === customer.code &&
+          s.status === 'Posted' &&
+          roundPKR(s.totalAmount) - roundPKR(s.receivedAmount) > 0,
+      )
+      .map((s) => ({
+        ...s,
+        remaining: Math.max(0, roundPKR(s.totalAmount) - roundPKR(s.receivedAmount)),
+      }));
+  }, [allAaratSales, customer]);
+
+  const totalUnpaidStoreBills = useMemo(
+    () => unpaidStoreSales.reduce((s, inv) => s + inv.remaining, 0),
+    [unpaidStoreSales],
+  );
+  const totalUnpaidAaratBills = useMemo(
+    () => unpaidAaratSales.reduce((s, inv) => s + inv.remaining, 0),
+    [unpaidAaratSales],
+  );
+  const unbilledStoreOpening = customer
+    ? Math.max(0, customer.storeBalance - totalUnpaidStoreBills)
+    : 0;
+  const unbilledAaratOpening = customer
+    ? Math.max(0, customer.aaratBalance - totalUnpaidAaratBills)
+    : 0;
+
   useEffect(() => {
     if (openPayOnMount && customer) {
-      setPayAmt(String(customer.storeBalance || customer.aaratBalance || 0));
+      const preferredDiv =
+        customer.storeBalance > 0 || customer.aaratBalance === 0
+          ? 'Agriculture Store'
+          : 'Aarat Trading';
+      setPayDivision(preferredDiv);
+      setPayAmt(
+        String(preferredDiv === 'Agriculture Store' ? unbilledStoreOpening : unbilledAaratOpening),
+      );
       setPayOpen(true);
     }
-  }, [openPayOnMount, customer]);
+  }, [openPayOnMount, customer, unbilledStoreOpening, unbilledAaratOpening]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -150,15 +225,72 @@ export const CustomerKhataDetailPage: React.FC = () => {
       : totalBalance;
 
   const divisionDue =
-    payDivision === 'Agriculture Store' ? customer.storeBalance : customer.aaratBalance;
+    payDivision === 'Agriculture Store' ? unbilledStoreOpening : unbilledAaratOpening;
   const parsedPayNum = Math.max(0, Number(payAmt) || 0);
   const remAfterPay = Math.max(0, divisionDue - parsedPayNum);
+
+  const openEditModal = () => {
+    setEditName(customer.name);
+    setEditPhone(customer.phone);
+    setEditAddr(customer.address || '');
+    setEditStatus(customer.status);
+    setEditNotes(customer.notes || '');
+    setEditErr(null);
+    setMoreOpen(false);
+    setEditOpen(true);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEditErr(null);
+    const parsed = customerPartySchema.safeParse({
+      name: editName,
+      phone: editPhone,
+      address: editAddr,
+      openingBalance: customer.openingStoreBalance,
+      openingAaratBalance: customer.openingAaratBalance ?? 0,
+      status: editStatus,
+      notes: editNotes,
+    });
+    if (!parsed.success) {
+      setEditErr(parsed.error.issues[0]?.message || 'Invalid customer details');
+      return;
+    }
+    try {
+      await khataService.updateCustomer(customer.code, {
+        name: parsed.data.name,
+        phone: parsed.data.phone,
+        address: parsed.data.address,
+        status: parsed.data.status,
+        notes: parsed.data.notes,
+      });
+      await queryClient.invalidateQueries();
+      setEditOpen(false);
+      showToast('Customer profile updated successfully!', 'success');
+    } catch (err) {
+      setEditErr(err instanceof Error ? err.message : 'Unable to update customer');
+    }
+  };
+
+  const handleToggleStatus = async () => {
+    setMoreOpen(false);
+    try {
+      const updated = await khataService.toggleCustomerStatus(customer.code);
+      await queryClient.invalidateQueries();
+      showToast(`${updated.name} marked ${updated.status}`, 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to update customer status', 'error');
+    }
+  };
 
   const handleReceivePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setPayErr(null);
-    const maxForDivision = divisionDue > 0 ? divisionDue : totalBalance;
-    const parsed = paymentSchema(maxForDivision > 0 ? maxForDivision : undefined).safeParse({
+    if (divisionDue <= 0) {
+      setPayErr(`All ${payDivision} invoice balances must be received in the Sales module.`);
+      return;
+    }
+    const parsed = paymentSchema(divisionDue).safeParse({
       amount: payAmt,
       date: payDate,
       method: payMethod,
@@ -182,9 +314,12 @@ export const CustomerKhataDetailPage: React.FC = () => {
       setPayAmt('');
       setPayRef('');
       setPayNotes('');
-      showToast(`Received ${formatPKR(parsed.data.amount)} into Customer Khata!`, 'success');
+      showToast(
+        `Settled ${formatPKR(parsed.data.amount)} of ${customer.name}'s opening balance!`,
+        'success',
+      );
     } catch (err) {
-      setPayErr(err instanceof Error ? err.message : 'Unable to record customer payment');
+      setPayErr(err instanceof Error ? err.message : 'Unable to settle customer opening balance');
     }
   };
 
@@ -228,7 +363,18 @@ export const CustomerKhataDetailPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setPayAmt(String(customer.storeBalance || customer.aaratBalance || 0));
+                const preferredDiv =
+                  unbilledStoreOpening > 0 || unbilledAaratOpening === 0
+                    ? 'Agriculture Store'
+                    : 'Aarat Trading';
+                setPayDivision(preferredDiv);
+                setPayAmt(
+                  String(
+                    preferredDiv === 'Agriculture Store'
+                      ? unbilledStoreOpening
+                      : unbilledAaratOpening,
+                  ),
+                );
                 setPayErr(null);
                 setPayOpen(true);
               }}
@@ -283,10 +429,7 @@ export const CustomerKhataDetailPage: React.FC = () => {
                   </Link>
                   <button
                     type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      showToast(`Editing profile for ${customer.name}`, 'info');
-                    }}
+                    onClick={openEditModal}
                     className="w-full px-4 py-2 text-left font-body text-body-sm text-light-on-surface hover:bg-light-surface-variant flex items-center gap-2 cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-[16px] text-light-on-surface-variant">
@@ -297,15 +440,7 @@ export const CustomerKhataDetailPage: React.FC = () => {
                   <div className="my-1 border-t border-light-outline" />
                   <button
                     type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      showToast(
-                        customer.status === 'Active'
-                          ? `${customer.name} marked Inactive`
-                          : `${customer.name} marked Active`,
-                        'info',
-                      );
-                    }}
+                    onClick={handleToggleStatus}
                     className="w-full px-4 py-2 text-left font-body text-body-sm text-error-30 hover:bg-error-95 flex items-center gap-2 cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-[16px]">block</span>
@@ -341,7 +476,9 @@ export const CustomerKhataDetailPage: React.FC = () => {
             <span className="font-label text-label-sm text-light-on-surface-variant">
               City / Mandi Address
             </span>
-            <span className="font-body text-body-md text-light-on-surface">{customer.address}</span>
+            <span className="font-body text-body-md text-light-on-surface">
+              {customer.address || '—'}
+            </span>
           </div>
           <div className="flex flex-col gap-0.5">
             <span className="font-label text-label-sm text-light-on-surface-variant">
@@ -352,6 +489,11 @@ export const CustomerKhataDetailPage: React.FC = () => {
             </span>
           </div>
         </div>
+        {customer.notes && (
+          <div className="pt-2 border-t border-light-outline/60 font-body text-body-sm text-light-on-surface-variant">
+            <strong className="font-label text-light-on-surface">Notes:</strong> {customer.notes}
+          </div>
+        )}
       </section>
 
       {/* Account Summary (4 Financial Cards with Division Separation) */}
@@ -711,200 +853,411 @@ export const CustomerKhataDetailPage: React.FC = () => {
         />
       </section>
 
-      {/* Receive Payment Modal */}
+      {/* Customer Sales Invoices & Opening Balance Receipt Modal */}
       <Modal
         open={payOpen}
         onClose={() => setPayOpen(false)}
-        title="Receive Payment from Customer"
-        maxWidthClass="max-w-lg"
+        title={`Receive Payment — ${customer.name}`}
+        maxWidthClass="max-w-xl"
       >
-        <form onSubmit={handleReceivePayment} className="flex flex-col gap-4">
-          {payErr && (
-            <div className="px-3 py-2 rounded bg-error-95 text-error-30 font-body text-body-sm">
-              {payErr}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="pay-cust-name"
-                className="block font-label text-label-md text-light-on-surface-variant mb-1"
-              >
-                Customer Name
-              </label>
-              <input
-                id="pay-cust-name"
-                type="text"
-                value={customer.name}
-                readOnly
-                className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-label text-label-lg cursor-default"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="pay-division"
-                className="block font-label text-label-md text-light-on-surface-variant mb-1"
-              >
-                Division Ledger <span className="text-error-30">*</span>
-              </label>
-              <select
-                id="pay-division"
-                value={payDivision}
-                onChange={(e) =>
-                  setPayDivision(e.target.value as 'Agriculture Store' | 'Aarat Trading')
-                }
-                className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-              >
-                <option value="Agriculture Store">Agriculture Store</option>
-                <option value="Aarat Trading">Aarat Trading</option>
-              </select>
-            </div>
+        <div className="flex flex-col gap-5">
+          <div className="px-4 py-3 rounded bg-primary-99 border border-light-primary/25 text-light-on-primary-container font-body text-body-sm">
+            Invoice receipts must be recorded inside <strong>Store Sales</strong> or{' '}
+            <strong>Aarat Sales</strong> so each invoice&apos;s paid amount stays synchronized.
           </div>
 
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <h3 className="font-label text-label-lg text-light-on-surface">
+                Unpaid Sales Invoices ({unpaidStoreSales.length + unpaidAaratSales.length})
+              </h3>
+              <span className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                Total Bills Due: {formatPKR(totalUnpaidStoreBills + totalUnpaidAaratBills)}
+              </span>
+            </div>
+            {unpaidStoreSales.length + unpaidAaratSales.length === 0 ? (
+              <div className="p-3.5 rounded bg-light-surface-variant border border-light-outline font-body text-body-sm text-light-on-surface-variant">
+                No unpaid Store or Aarat sale invoices found for {customer.name}.
+              </div>
+            ) : (
+              <div className="max-h-56 overflow-y-auto divide-y divide-light-outline border border-light-outline rounded">
+                {unpaidStoreSales.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="p-3 flex items-center justify-between gap-3 bg-light-surface hover:bg-light-surface-variant/60"
+                  >
+                    <div className="flex flex-col">
+                      <span className="font-label text-label-lg text-light-on-surface tabular-nums">
+                        {inv.id} · Agriculture Store
+                      </span>
+                      <span className="font-body text-body-sm text-light-on-surface-variant">
+                        {inv.date} · Total {formatPKR(inv.totalAmount)} · Recv{' '}
+                        {formatPKR(inv.receivedAmount)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
+                        {formatPKR(inv.remaining)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPayOpen(false);
+                          navigate(`/sales/${inv.id}`, { state: { openPay: true } });
+                        }}
+                        className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-primary-teal/90 font-label text-label-md cursor-pointer whitespace-nowrap"
+                      >
+                        Receive in Sales →
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {unpaidAaratSales.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="p-3 flex items-center justify-between gap-3 bg-light-surface hover:bg-light-surface-variant/60"
+                  >
+                    <div className="flex flex-col">
+                      <span className="font-label text-label-lg text-light-on-surface tabular-nums">
+                        {inv.id} · Aarat Trading ({inv.commodityName})
+                      </span>
+                      <span className="font-body text-body-sm text-light-on-surface-variant">
+                        {inv.date} · Total {formatPKR(inv.totalAmount)} · Recv{' '}
+                        {formatPKR(inv.receivedAmount)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
+                        {formatPKR(inv.remaining)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPayOpen(false);
+                          navigate(`/aarat/sales/${inv.id}`, { state: { openPay: true } });
+                        }}
+                        className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-primary-teal/90 font-label text-label-md cursor-pointer whitespace-nowrap"
+                      >
+                        Receive in Aarat →
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {unbilledStoreOpening > 0 || unbilledAaratOpening > 0 ? (
+            <form onSubmit={handleReceivePayment} className="pt-4 border-t border-light-outline flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-label text-label-lg text-light-on-surface">
+                  Settle Brought-Forward Opening Balance
+                </h3>
+                <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
+                  {formatPKR(divisionDue)}
+                </span>
+              </div>
+
+              {payErr && (
+                <div className="px-3 py-2 rounded bg-error-95 text-error-30 font-body text-body-sm">
+                  {payErr}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="pay-division"
+                    className="block font-label text-label-md text-light-on-surface-variant mb-1"
+                  >
+                    Division Ledger <span className="text-error-30">*</span>
+                  </label>
+                  <select
+                    id="pay-division"
+                    value={payDivision}
+                    onChange={(e) => {
+                      const nextDiv = e.target.value as 'Agriculture Store' | 'Aarat Trading';
+                      setPayDivision(nextDiv);
+                      setPayAmt(
+                        String(
+                          nextDiv === 'Agriculture Store'
+                            ? unbilledStoreOpening
+                            : unbilledAaratOpening,
+                        ),
+                      );
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+                  >
+                    <option value="Agriculture Store">
+                      Agriculture Store ({formatPKR(unbilledStoreOpening)})
+                    </option>
+                    <option value="Aarat Trading">
+                      Aarat Trading ({formatPKR(unbilledAaratOpening)})
+                    </option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="pay-date"
+                    className="block font-label text-label-md text-light-on-surface-variant mb-1"
+                  >
+                    Payment Date <span className="text-error-30">*</span>
+                  </label>
+                  <input
+                    id="pay-date"
+                    type="date"
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="pay-amount"
+                    className="block font-label text-label-lg text-light-on-surface mb-1.5"
+                  >
+                    Amount Received (PKR) <span className="text-error-30">*</span>
+                  </label>
+                  <input
+                    id="pay-amount"
+                    type="number"
+                    min={1}
+                    max={Math.max(1, divisionDue)}
+                    value={payAmt}
+                    onChange={(e) => setPayAmt(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="pay-method"
+                    className="block font-label text-label-lg text-light-on-surface mb-1.5"
+                  >
+                    Payment Method <span className="text-error-30">*</span>
+                  </label>
+                  <select
+                    id="pay-method"
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+                  >
+                    <option value="Cash">Cash</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Easypaisa">Easypaisa</option>
+                    <option value="JazzCash">JazzCash</option>
+                    <option value="Cheque">Cheque</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="pay-ref"
+                    className="block font-label text-label-lg text-light-on-surface mb-1.5"
+                  >
+                    Reference (Optional)
+                  </label>
+                  <input
+                    id="pay-ref"
+                    type="text"
+                    value={payRef}
+                    onChange={(e) => setPayRef(e.target.value)}
+                    placeholder="Receipt or bank ref..."
+                    className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="pay-notes"
+                    className="block font-label text-label-lg text-light-on-surface mb-1.5"
+                  >
+                    Notes (Optional)
+                  </label>
+                  <input
+                    id="pay-notes"
+                    type="text"
+                    value={payNotes}
+                    onChange={(e) => setPayNotes(e.target.value)}
+                    placeholder="Optional receipt note..."
+                    className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded bg-light-surface-variant border border-light-outline grid grid-cols-3 gap-3">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-sm text-light-on-surface-variant">
+                    Opening Remaining
+                  </span>
+                  <span className="font-headline text-headline-sm text-light-on-surface tabular-nums">
+                    {formatPKR(divisionDue)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-sm text-light-on-surface-variant">
+                    Received Now
+                  </span>
+                  <span className="font-headline text-headline-sm text-light-on-secondary-container tabular-nums">
+                    {formatPKR(parsedPayNum)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-sm text-light-on-surface-variant">
+                    Opening After
+                  </span>
+                  <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
+                    {formatPKR(remAfterPay)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPayOpen(false)}
+                  className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface hover:bg-light-surface-variant font-label text-label-lg cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded bg-light-primary text-light-on-primary hover:bg-primary-teal/90 font-label text-label-lg cursor-pointer"
+                >
+                  Settle Opening Balance
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setPayOpen(false)}
+                className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface font-label text-label-lg cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Edit Customer Modal */}
+      <Modal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        title={`Edit Customer — ${customer.code}`}
+        maxWidthClass="max-w-lg"
+      >
+        <form onSubmit={handleSaveEdit} className="flex flex-col gap-4" noValidate>
+          {editErr && (
+            <div className="px-3 py-2 rounded bg-error-95 text-error-30 font-body text-body-sm">
+              {editErr}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label
-                htmlFor="pay-date"
+                htmlFor="edit-cust-name"
                 className="block font-label text-label-lg text-light-on-surface mb-1.5"
               >
-                Payment Date <span className="text-error-30">*</span>
+                Customer Name <span className="text-error-30">*</span>
               </label>
               <input
-                id="pay-date"
-                type="date"
-                value={payDate}
-                onChange={(e) => setPayDate(e.target.value)}
+                id="edit-cust-name"
+                type="text"
                 required
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
               />
             </div>
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label
-                  htmlFor="pay-amount"
-                  className="block font-label text-label-lg text-light-on-surface"
-                >
-                  Amount Received (PKR) <span className="text-error-30">*</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setPayAmt(String(divisionDue))}
-                  className="font-label text-label-sm text-light-primary hover:underline cursor-pointer"
-                >
-                  Full Division Balance
-                </button>
-              </div>
+              <label
+                htmlFor="edit-cust-phone"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Phone Number <span className="text-error-30">*</span>
+              </label>
               <input
-                id="pay-amount"
-                type="number"
-                min={1}
-                value={payAmt}
-                onChange={(e) => setPayAmt(e.target.value)}
+                id="edit-cust-phone"
+                type="tel"
                 required
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
               />
             </div>
           </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label
-                htmlFor="pay-method"
+                htmlFor="edit-cust-addr"
                 className="block font-label text-label-lg text-light-on-surface mb-1.5"
               >
-                Payment Method <span className="text-error-30">*</span>
-              </label>
-              <select
-                id="pay-method"
-                value={payMethod}
-                onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                required
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-              >
-                <option value="Cash">Cash</option>
-                <option value="Bank Transfer">Bank Transfer</option>
-                <option value="Easypaisa">Easypaisa</option>
-                <option value="JazzCash">JazzCash</option>
-                <option value="Cheque">Cheque</option>
-              </select>
-            </div>
-            <div>
-              <label
-                htmlFor="pay-ref"
-                className="block font-label text-label-lg text-light-on-surface mb-1.5"
-              >
-                Invoice / Receipt Ref (Optional)
+                City / Mandi Address <span className="text-error-30">*</span>
               </label>
               <input
-                id="pay-ref"
+                id="edit-cust-addr"
                 type="text"
-                value={payRef}
-                onChange={(e) => setPayRef(e.target.value)}
-                placeholder="e.g. Against INV-0083..."
+                required
+                value={editAddr}
+                onChange={(e) => setEditAddr(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
               />
             </div>
+            <div>
+              <label
+                htmlFor="edit-cust-status"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Status
+              </label>
+              <select
+                id="edit-cust-status"
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value as 'Active' | 'Inactive')}
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
           </div>
-
           <div>
             <label
-              htmlFor="pay-notes"
+              htmlFor="edit-cust-notes"
               className="block font-label text-label-lg text-light-on-surface mb-1.5"
             >
-              Notes (Optional)
+              Notes
             </label>
-            <input
-              id="pay-notes"
-              type="text"
-              value={payNotes}
-              onChange={(e) => setPayNotes(e.target.value)}
-              placeholder="Optional receipt note..."
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+            <textarea
+              id="edit-cust-notes"
+              rows={2}
+              value={editNotes}
+              onChange={(e) => setEditNotes(e.target.value)}
+              className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
             />
           </div>
-
-          {/* Live Calculation */}
-          <div className="p-3.5 rounded bg-light-surface-variant border border-light-outline grid grid-cols-3 gap-3">
-            <div className="flex flex-col gap-0.5">
-              <span className="font-label text-label-sm text-light-on-surface-variant">
-                Division Receivable
-              </span>
-              <span className="font-headline text-headline-sm text-light-on-surface tabular-nums">
-                {formatPKR(divisionDue)}
-              </span>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <span className="font-label text-label-sm text-light-on-surface-variant">
-                Received Now
-              </span>
-              <span className="font-headline text-headline-sm text-light-on-secondary-container tabular-nums">
-                {formatPKR(parsedPayNum)}
-              </span>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <span className="font-label text-label-sm text-light-on-surface-variant">
-                Remaining Balance
-              </span>
-              <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
-                {formatPKR(remAfterPay)}
-              </span>
-            </div>
-          </div>
-
           <div className="pt-2 flex items-center justify-end gap-2.5">
             <button
               type="button"
-              onClick={() => setPayOpen(false)}
-              className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface hover:bg-light-surface-variant font-label text-label-lg cursor-pointer"
+              onClick={() => setEditOpen(false)}
+              className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface font-label text-label-lg cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded bg-light-primary text-light-on-primary hover:bg-primary-teal/90 font-label text-label-lg cursor-pointer"
+              className="px-4 py-2 rounded bg-light-primary text-light-on-primary font-label text-label-lg cursor-pointer"
             >
-              Confirm Receipt
+              Save Changes
             </button>
           </div>
         </form>
@@ -987,127 +1340,22 @@ export const CustomerKhataDetailPage: React.FC = () => {
         )}
       </Modal>
 
-      {/* Printable Statement Modal */}
-      <Modal
+      {/* Printable A4 Customer Khata Statement */}
+      <PrintPreviewModal
         open={printOpen}
         onClose={() => setPrintOpen(false)}
-        title="Printable Customer Khata Statement"
-        maxWidthClass="max-w-2xl"
-        printable
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setPrintOpen(false)}
-              className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface hover:bg-light-surface-variant font-label text-label-lg cursor-pointer"
-            >
-              Close
-            </button>
-            <button
-              type="button"
-              onClick={() => triggerBrowserPrint()}
-              className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface hover:bg-light-surface-variant font-label text-label-lg cursor-pointer inline-flex items-center gap-1.5"
-            >
-              <span className="material-symbols-outlined text-[16px]">print</span>
-              <span>Print</span>
-            </button>
-          </>
-        }
+        title="Customer Khata Statement (A4)"
+        subtitle={`${customer.name} (${customer.code}) · ${appliedFilters.from} to ${appliedFilters.to}`}
+        pageFormat="a4"
       >
-        <div className="flex flex-col gap-4">
-          <div className="flex items-start justify-between border-b border-light-outline pb-4">
-            <div>
-              <p className="font-headline text-headline-md text-light-on-surface">
-                Bashir Agro Services — Management System
-              </p>
-              <p className="font-body text-body-sm text-light-on-surface-variant">
-                Customer Khata Statement ·{' '}
-                {divisionScope === 'all' ? 'All Divisions' : divisionScope} · {fromDate} – {toDate}
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="font-label text-label-lg text-light-on-surface">
-                {customer.name} ({customer.code})
-              </p>
-              <p className="font-body text-body-sm text-light-on-surface-variant">
-                {customer.phone} · {customer.address}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3 p-3 rounded bg-light-surface-variant border border-light-outline">
-            <div>
-              <span className="block font-label text-label-sm text-light-on-surface-variant">
-                Agriculture Store Bal.
-              </span>
-              <span className="font-headline text-headline-sm text-light-primary tabular-nums">
-                {formatPKR(customer.storeBalance)}
-              </span>
-            </div>
-            <div>
-              <span className="block font-label text-label-sm text-light-on-surface-variant">
-                Aarat Trading Bal.
-              </span>
-              <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
-                {formatPKR(customer.aaratBalance)}
-              </span>
-            </div>
-            <div className="text-right">
-              <span className="block font-label text-label-sm text-light-on-surface-variant">
-                Total Closing Balance
-              </span>
-              <span className="font-headline text-headline-sm text-light-on-surface tabular-nums">
-                {formatPKR(totalBalance)}
-              </span>
-            </div>
-          </div>
-
-          <div className="border border-light-outline rounded overflow-hidden">
-            <table className="w-full text-left border-collapse text-body-sm">
-              <thead className="bg-light-surface-variant border-b border-light-outline">
-                <tr>
-                  <th className="px-3 py-2 font-label text-label-sm text-light-on-surface-variant">
-                    Date
-                  </th>
-                  <th className="px-3 py-2 font-label text-label-sm text-light-on-surface-variant">
-                    Ref
-                  </th>
-                  <th className="px-3 py-2 font-label text-label-sm text-light-on-surface-variant">
-                    Division
-                  </th>
-                  <th className="px-3 py-2 text-right font-label text-label-sm text-light-on-surface-variant">
-                    Debit
-                  </th>
-                  <th className="px-3 py-2 text-right font-label text-label-sm text-light-on-surface-variant">
-                    Credit
-                  </th>
-                  <th className="px-3 py-2 text-right font-label text-label-sm text-light-on-surface-variant">
-                    Balance
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-light-outline">
-                {filteredEntries.map((e) => (
-                  <tr key={e.id}>
-                    <td className="px-3 py-2">{e.date}</td>
-                    <td className="px-3 py-2 font-medium">{e.reference}</td>
-                    <td className="px-3 py-2">{e.division || 'Agriculture Store'}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {e.debit ? formatPKR(e.debit) : '—'}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {e.credit ? formatPKR(e.credit) : '—'}
-                    </td>
-                    <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                      {formatPKR(e.runningBalance)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </Modal>
+        <A4CustomerKhataStatement
+          customer={customer}
+          entries={filteredEntries}
+          fromDate={appliedFilters.from}
+          toDate={appliedFilters.to}
+          generatedBy={user?.name}
+        />
+      </PrintPreviewModal>
     </>
   );
 };

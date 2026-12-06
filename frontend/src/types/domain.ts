@@ -127,6 +127,7 @@ export interface Customer {
   phone: string;
   address: string;
   openingStoreBalance: number;
+  openingAaratBalance?: number;
   storeBalance: number;
   aaratBalance: number;
   lastTx: string;

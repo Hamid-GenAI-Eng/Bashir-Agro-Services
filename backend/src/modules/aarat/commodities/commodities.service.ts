@@ -66,7 +66,11 @@ export class CommoditiesService {
     return this.repo.listMovements(options);
   }
 
-  async save(input: SaveCommodityInput, userId: string): Promise<CommodityDto> {
+  async save(
+    input: SaveCommodityInput,
+    userId: string,
+    options?: { allowInitialStock?: boolean },
+  ): Promise<CommodityDto> {
     return this.repo.withTransaction(async (tx, txRepo) => {
       const normalizedCode = input.code?.trim().toUpperCase();
       const existing = normalizedCode ? await txRepo.findByCodeForUpdate(normalizedCode) : null;
@@ -91,7 +95,9 @@ export class CommoditiesService {
           ? normalizedCode
           : await nextDocumentSequence(tx, 'CMD', { padLength: 3, startValue: 101 });
 
-      const availMannStr = toDbMann(input.availMann, 'availMann');
+      const availMannStr = options?.allowInitialStock
+        ? toDbMann(input.availMann, 'availMann')
+        : '0.0000';
       const created = await txRepo.create({
         code,
         name: input.name,
@@ -140,25 +146,12 @@ export class CommoditiesService {
       }
 
       const currentMann = parseDecimal(commodity.availMann, 'availMann');
-      let nextMann = currentMann;
-      let delta = parseDecimal(0);
-
-      if (input.mode === 'Add Stock (+)') {
-        if (qtyDec.lte(0)) {
-          throw new ValidationError('Quantity added must be greater than zero.');
-        }
-        nextMann = currentMann.plus(qtyDec);
-        delta = qtyDec;
-      } else if (input.mode === 'Reduce Stock (−)' || input.mode === 'Reduce Stock (-)') {
-        if (qtyDec.lte(0)) {
-          throw new ValidationError('Quantity reduced must be greater than zero.');
-        }
-        nextMann = currentMann.minus(qtyDec);
-        delta = qtyDec.neg();
-      } else {
-        nextMann = qtyDec;
-        delta = nextMann.minus(currentMann);
+      if (qtyDec.lte(0)) {
+        throw new ValidationError('Quantity reduced must be greater than zero.');
       }
+
+      const nextMann = currentMann.minus(qtyDec);
+      const delta = qtyDec.neg();
 
       if (nextMann.lt(0)) {
         throw new ConflictError(

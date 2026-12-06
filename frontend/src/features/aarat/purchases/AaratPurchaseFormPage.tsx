@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
 import { AaratDeduction } from '@/types/domain';
 import { formatIsoToDisplayDate, formatNumber, formatPKR, roundPKR, todayIsoDate } from '@/lib/formatters';
-import { partySchema } from '@/lib/validators';
+import { farmerPartySchema } from '@/lib/validators';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
 
@@ -41,7 +41,7 @@ export const AaratPurchaseFormPage: React.FC = () => {
   const [agreedRate, setAgreedRate] = useState(4200);
   const [grossWeightInput, setGrossWeightInput] = useState(128.5);
   const [tareWeightInput, setTareWeightInput] = useState(3.5);
-  const [paidNow, setPaidNow] = useState(350000);
+  const [paidNow, setPaidNow] = useState(0);
   const [payMethod, setPayMethod] = useState('Cash');
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
@@ -54,8 +54,13 @@ export const AaratPurchaseFormPage: React.FC = () => {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [farmerModalOpen, setFarmerModalOpen] = useState(false);
   const [fName, setFName] = useState('');
+  const [fFatherName, setFFatherName] = useState('');
+  const [fCnic, setFCnic] = useState('');
   const [fPhone, setFPhone] = useState('');
   const [fVillage, setFVillage] = useState('');
+  const [fTehsil, setFTehsil] = useState('Okara');
+  const [fStatus, setFStatus] = useState<'Active' | 'Inactive'>('Active');
+  const [fNotes, setFNotes] = useState('');
   const [fErr, setFErr] = useState<string | null>(null);
 
   useEffect(() => {
@@ -175,30 +180,48 @@ export const AaratPurchaseFormPage: React.FC = () => {
   const handleAddFarmer = async (e: React.FormEvent) => {
     e.preventDefault();
     setFErr(null);
-    const parsed = partySchema.safeParse({
+    const parsed = farmerPartySchema.safeParse({
       name: fName,
+      fatherName: fFatherName,
+      cnic: fCnic,
       phone: fPhone,
-      villageOrAddress: fVillage,
+      village: fVillage,
+      tehsil: fTehsil,
       openingBalance: 0,
+      status: fStatus,
+      notes: fNotes,
     });
     if (!parsed.success) {
       setFErr(parsed.error.issues[0]?.message || 'Invalid farmer details');
       return;
     }
-    const created = await aaratService.saveFarmer({
-      name: parsed.data.name,
-      phone: parsed.data.phone,
-      village: parsed.data.villageOrAddress || 'Okara',
-      openingBalance: 0,
-      status: 'Active',
-    });
-    await queryClient.invalidateQueries({ queryKey: ['farmers'] });
-    setFarmerCode(created.code);
-    setFarmerModalOpen(false);
-    setFName('');
-    setFPhone('');
-    setFVillage('');
-    showToast(`Farmer "${created.name}" added and selected`, 'success');
+    try {
+      const created = await aaratService.saveFarmer({
+        name: parsed.data.name,
+        ...(parsed.data.fatherName ? { fatherName: parsed.data.fatherName } : {}),
+        ...(parsed.data.cnic ? { cnic: parsed.data.cnic } : {}),
+        phone: parsed.data.phone,
+        village: parsed.data.village,
+        ...(parsed.data.tehsil ? { tehsil: parsed.data.tehsil } : {}),
+        openingBalance: 0,
+        status: parsed.data.status,
+        ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
+      });
+      await queryClient.invalidateQueries({ queryKey: ['farmers'] });
+      setFarmerCode(created.code);
+      setFarmerModalOpen(false);
+      setFName('');
+      setFFatherName('');
+      setFCnic('');
+      setFPhone('');
+      setFVillage('');
+      setFTehsil('Okara');
+      setFStatus('Active');
+      setFNotes('');
+      showToast(`Farmer "${created.name}" added and selected`, 'success');
+    } catch (err) {
+      setFErr(err instanceof Error ? err.message : 'Unable to save farmer');
+    }
   };
 
   return (
@@ -287,11 +310,13 @@ export const AaratPurchaseFormPage: React.FC = () => {
               onChange={(e) => setFarmerCode(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary"
             >
-              {farmers.map((f) => (
-                <option key={f.code} value={f.code}>
-                  {f.name} — {f.village}
-                </option>
-              ))}
+              {farmers
+                .filter((f) => f.status === 'Active' || f.code === farmerCode)
+                .map((f) => (
+                  <option key={f.code} value={f.code}>
+                    {f.name} — {f.village}
+                  </option>
+                ))}
             </select>
           </div>
 
@@ -341,11 +366,13 @@ export const AaratPurchaseFormPage: React.FC = () => {
               onChange={(e) => setCommodityCode(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary"
             >
-              {commodities.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.name} (Base Unit: KG / Mann)
-                </option>
-              ))}
+              {commodities
+                .filter((c) => c.status === 'Active' || c.code === commodityCode)
+                .map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name} ({c.variety})
+                  </option>
+                ))}
             </select>
           </div>
 
@@ -952,59 +979,149 @@ export const AaratPurchaseFormPage: React.FC = () => {
         open={farmerModalOpen}
         onClose={() => setFarmerModalOpen(false)}
         title="Add New Farmer"
-        maxWidthClass="max-w-md"
+        maxWidthClass="max-w-lg"
       >
-        <form onSubmit={handleAddFarmer} className="flex flex-col gap-4">
+        <form onSubmit={handleAddFarmer} className="flex flex-col gap-4" noValidate>
           {fErr && <div className="px-3 py-2 rounded bg-error-95 text-error-30 text-sm">{fErr}</div>}
-          <div>
-            <label
-              htmlFor="new-frm-name"
-              className="block font-label text-label-lg text-light-on-surface mb-1.5"
-            >
-              Farmer Name <span className="text-error-30">*</span>
-            </label>
-            <input
-              id="new-frm-name"
-              type="text"
-              required
-              value={fName}
-              onChange={(e) => setFName(e.target.value)}
-              placeholder="e.g. Ch. Muhammad Tariq"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-frm-name"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Farmer Name <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-frm-name"
+                type="text"
+                required
+                value={fName}
+                onChange={(e) => setFName(e.target.value)}
+                placeholder="e.g. Ch. Muhammad Tariq"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-frm-father"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Father / Guardian Name
+              </label>
+              <input
+                id="new-frm-father"
+                type="text"
+                value={fFatherName}
+                onChange={(e) => setFFatherName(e.target.value)}
+                placeholder="e.g. Haji Karam Din"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
           </div>
-          <div>
-            <label
-              htmlFor="new-frm-phone"
-              className="block font-label text-label-lg text-light-on-surface mb-1.5"
-            >
-              Phone Number <span className="text-error-30">*</span>
-            </label>
-            <input
-              id="new-frm-phone"
-              type="tel"
-              required
-              value={fPhone}
-              onChange={(e) => setFPhone(e.target.value)}
-              placeholder="0300-1234567"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-frm-phone"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Phone Number <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-frm-phone"
+                type="tel"
+                required
+                value={fPhone}
+                onChange={(e) => setFPhone(e.target.value)}
+                placeholder="0300-1234567"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-frm-cnic"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                CNIC (Optional)
+              </label>
+              <input
+                id="new-frm-cnic"
+                type="text"
+                value={fCnic}
+                onChange={(e) => setFCnic(e.target.value)}
+                placeholder="35302-1234567-1"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
+              />
+            </div>
           </div>
-          <div>
-            <label
-              htmlFor="new-frm-village"
-              className="block font-label text-label-lg text-light-on-surface mb-1.5"
-            >
-              Village / Chak
-            </label>
-            <input
-              id="new-frm-village"
-              type="text"
-              value={fVillage}
-              onChange={(e) => setFVillage(e.target.value)}
-              placeholder="e.g. Chak 22/GD, Okara"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-frm-village"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Village / Chak <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-frm-village"
+                type="text"
+                required
+                value={fVillage}
+                onChange={(e) => setFVillage(e.target.value)}
+                placeholder="e.g. Chak 22/GD"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-frm-tehsil"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Tehsil / District
+              </label>
+              <input
+                id="new-frm-tehsil"
+                type="text"
+                value={fTehsil}
+                onChange={(e) => setFTehsil(e.target.value)}
+                placeholder="e.g. Okara"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-frm-status"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Status
+              </label>
+              <select
+                id="new-frm-status"
+                value={fStatus}
+                onChange={(e) => setFStatus(e.target.value as 'Active' | 'Inactive')}
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="new-frm-notes"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Notes (Optional)
+              </label>
+              <input
+                id="new-frm-notes"
+                type="text"
+                value={fNotes}
+                onChange={(e) => setFNotes(e.target.value)}
+                placeholder="Primary crops..."
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
           </div>
           <div className="pt-2 flex items-center justify-end gap-2.5">
             <button

@@ -6,7 +6,7 @@ import { stockService } from '@/services/stockService';
 import { khataService } from '@/services/khataService';
 import { PaymentMethod, SaleItem } from '@/types/domain';
 import { formatIsoToDisplayDate, formatPKR, roundPKR, todayIsoDate } from '@/lib/formatters';
-import { partySchema } from '@/lib/validators';
+import { customerPartySchema } from '@/lib/validators';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
 
@@ -54,11 +54,10 @@ export const SaleFormPage: React.FC = () => {
     { rowId: 'r2', productCode: 'AGR-FT-201', qty: 10, unit: 'Bag', rate: 4650, discount: 0 },
   ]);
   const [overallDiscount, setOverallDiscount] = useState(0);
-  const [receivedNow, setReceivedNow] = useState(60000);
+  const [receivedNow, setReceivedNow] = useState(0);
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Cash');
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
-  const [stockOverride, setStockOverride] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
@@ -66,6 +65,8 @@ export const SaleFormPage: React.FC = () => {
   const [newCustName, setNewCustName] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
   const [newCustAddress, setNewCustAddress] = useState('');
+  const [newCustStatus, setNewCustStatus] = useState<'Active' | 'Inactive'>('Active');
+  const [newCustNotes, setNewCustNotes] = useState('');
   const [newCustError, setNewCustError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -124,12 +125,13 @@ export const SaleFormPage: React.FC = () => {
     const q = customerQuery.toLowerCase();
     return customers.filter(
       (c) =>
-        !q ||
-        c.name.toLowerCase().includes(q) ||
-        c.phone.includes(q) ||
-        customerQuery.includes(c.name),
+        (c.status === 'Active' || c.code === selectedCustomerCode) &&
+        (!q ||
+          c.name.toLowerCase().includes(q) ||
+          c.phone.includes(q) ||
+          customerQuery.includes(c.name)),
     );
-  }, [customers, customerQuery]);
+  }, [customers, customerQuery, selectedCustomerCode]);
 
   const enrichedRows = useMemo(() => {
     return rows.map((row) => {
@@ -231,9 +233,9 @@ export const SaleFormPage: React.FC = () => {
       setFormError('Received amount cannot exceed the Grand Total.');
       return;
     }
-    if (hasStockViolation && !stockOverride) {
+    if (hasStockViolation) {
       setFormError(
-        'Requested quantity exceeds available stock for one or more products. Enable Authorized Manager Override or adjust quantity.',
+        'Requested quantity exceeds available stock for one or more products. Record a Store Purchase or lower the sale quantity.',
       );
       return;
     }
@@ -267,31 +269,41 @@ export const SaleFormPage: React.FC = () => {
   const handleAddCustomerSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setNewCustError(null);
-    const parsed = partySchema.safeParse({
+    const parsed = customerPartySchema.safeParse({
       name: newCustName,
       phone: newCustPhone,
-      villageOrAddress: newCustAddress,
+      address: newCustAddress,
       openingBalance: 0,
+      openingAaratBalance: 0,
+      status: newCustStatus,
+      notes: newCustNotes,
     });
     if (!parsed.success) {
       setNewCustError(parsed.error.issues[0]?.message || 'Invalid customer details');
       return;
     }
-    const created = await khataService.addCustomer({
-      name: parsed.data.name,
-      phone: parsed.data.phone,
-      address: parsed.data.villageOrAddress,
-      openingBalance: 0,
-      status: 'Active',
-    });
-    await queryClient.invalidateQueries({ queryKey: ['customers'] });
-    setSelectedCustomerCode(created.code);
-    setCustomerQuery(`${created.name} — ${created.phone}`);
-    setNewCustomerOpen(false);
-    setNewCustName('');
-    setNewCustPhone('');
-    setNewCustAddress('');
-    showToast('New customer saved and selected', 'success');
+    try {
+      const created = await khataService.addCustomer({
+        name: parsed.data.name,
+        phone: parsed.data.phone,
+        address: parsed.data.address,
+        openingBalance: 0,
+        status: parsed.data.status,
+        ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
+      });
+      await queryClient.invalidateQueries({ queryKey: ['customers'] });
+      setSelectedCustomerCode(created.code);
+      setCustomerQuery(`${created.name} — ${created.phone}`);
+      setNewCustomerOpen(false);
+      setNewCustName('');
+      setNewCustPhone('');
+      setNewCustAddress('');
+      setNewCustStatus('Active');
+      setNewCustNotes('');
+      showToast('New customer saved and selected', 'success');
+    } catch (err) {
+      setNewCustError(err instanceof Error ? err.message : 'Unable to save customer');
+    }
   };
 
   const payStatus =
@@ -466,7 +478,7 @@ export const SaleFormPage: React.FC = () => {
               id="invoice-number"
               type="text"
               readOnly
-              value={editId || 'INV-0086'}
+              value={editId || 'Auto-generated'}
               className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface-variant font-headline text-headline-sm tabular-nums cursor-default"
             />
           </div>
@@ -599,11 +611,13 @@ export const SaleFormPage: React.FC = () => {
                       onChange={(e) => updateRow(row.rowId, { productCode: e.target.value })}
                       className="w-full px-2.5 py-1.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-sm"
                     >
-                      {products.map((p) => (
-                        <option key={p.code} value={p.code}>
-                          {p.name} ({p.code})
-                        </option>
-                      ))}
+                      {products
+                        .filter((p) => p.status === 'Active' || p.code === row.productCode)
+                        .map((p) => (
+                          <option key={p.code} value={p.code}>
+                            {p.name} ({p.code})
+                          </option>
+                        ))}
                     </select>
                   </td>
                   <td className="px-2.5 py-3 whitespace-nowrap">
@@ -713,23 +727,12 @@ export const SaleFormPage: React.FC = () => {
         </div>
 
         {hasStockViolation && (
-          <div className="mx-4 mt-3 px-4 py-3 rounded bg-error-95 border border-error/30 text-error-30 font-body text-body-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[18px]">warning</span>
-              <span>
-                Requested quantity exceeds available stock for one or more products. Posting is
-                blocked.
-              </span>
-            </div>
-            <label className="inline-flex items-center gap-2 font-label text-label-md text-error-30 cursor-pointer shrink-0">
-              <input
-                type="checkbox"
-                checked={stockOverride}
-                onChange={(e) => setStockOverride(e.target.checked)}
-                className="rounded border-error text-error-30 focus:ring-error"
-              />
-              <span>Authorized Manager Override (Audited)</span>
-            </label>
+          <div className="mx-4 mt-3 px-4 py-3 rounded bg-error-95 border border-error/30 text-error-30 font-body text-body-sm flex items-center gap-2">
+            <span className="material-symbols-outlined text-[18px]">warning</span>
+            <span>
+              Requested quantity exceeds available stock for one or more products. Record a Store
+              Purchase or reduce sale quantity before posting.
+            </span>
           </div>
         )}
 
@@ -1003,50 +1006,80 @@ export const SaleFormPage: React.FC = () => {
         open={newCustomerOpen}
         onClose={() => setNewCustomerOpen(false)}
         title="Add New Customer"
-        maxWidthClass="max-w-md"
+        maxWidthClass="max-w-lg"
       >
-        <form onSubmit={handleAddCustomerSubmit} className="flex flex-col gap-4">
+        <form onSubmit={handleAddCustomerSubmit} className="flex flex-col gap-4" noValidate>
           {newCustError && (
             <div className="px-3 py-2 rounded bg-error-95 text-error-30 font-body text-body-sm">
               {newCustError}
             </div>
           )}
-          <div>
-            <label className="block font-label text-label-lg text-light-on-surface mb-1">
-              Customer Name *
-            </label>
-            <input
-              type="text"
-              required
-              value={newCustName}
-              onChange={(e) => setNewCustName(e.target.value)}
-              placeholder="e.g. Tariq Mahmood"
-              className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block font-label text-label-lg text-light-on-surface mb-1">
+                Customer Name <span className="text-error-30">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={newCustName}
+                onChange={(e) => setNewCustName(e.target.value)}
+                placeholder="e.g. Tariq Mahmood"
+                className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
+            <div>
+              <label className="block font-label text-label-lg text-light-on-surface mb-1">
+                Phone Number <span className="text-error-30">*</span>
+              </label>
+              <input
+                type="tel"
+                required
+                value={newCustPhone}
+                onChange={(e) => setNewCustPhone(e.target.value)}
+                placeholder="0300-1234567"
+                className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block font-label text-label-lg text-light-on-surface mb-1">
-              Phone Number *
-            </label>
-            <input
-              type="text"
-              required
-              value={newCustPhone}
-              onChange={(e) => setNewCustPhone(e.target.value)}
-              placeholder="0300-1234567"
-              className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block font-label text-label-lg text-light-on-surface mb-1.5">
+                City / Mandi Address <span className="text-error-30">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={newCustAddress}
+                onChange={(e) => setNewCustAddress(e.target.value)}
+                placeholder="e.g. Chak 18 SB, Sargodha"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
+            <div>
+              <label className="block font-label text-label-lg text-light-on-surface mb-1.5">
+                Status
+              </label>
+              <select
+                value={newCustStatus}
+                onChange={(e) => setNewCustStatus(e.target.value as 'Active' | 'Inactive')}
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
           </div>
           <div>
             <label className="block font-label text-label-lg text-light-on-surface mb-1.5">
-              Village / Address
+              Notes (Optional)
             </label>
-            <input
-              type="text"
-              value={newCustAddress}
-              onChange={(e) => setNewCustAddress(e.target.value)}
-              placeholder="e.g. Chak 18 SB, Sargodha"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+            <textarea
+              rows={2}
+              value={newCustNotes}
+              onChange={(e) => setNewCustNotes(e.target.value)}
+              placeholder="Credit terms or buyer remarks..."
+              className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
             />
           </div>
           <div className="pt-2 flex justify-end gap-2">

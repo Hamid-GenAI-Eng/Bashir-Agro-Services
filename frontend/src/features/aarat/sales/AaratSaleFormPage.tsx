@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
 import { khataService } from '@/services/khataService';
 import { formatIsoToDisplayDate, formatNumber, formatPKR, roundPKR, todayIsoDate } from '@/lib/formatters';
-import { partySchema } from '@/lib/validators';
+import { customerPartySchema } from '@/lib/validators';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
 
@@ -44,15 +44,17 @@ export const AaratSaleFormPage: React.FC = () => {
     { id: 'r1', commodityCode: 'CMD-101', qty: 40, unit: 'Mann', rate: 4500, discount: 0 },
   ]);
   const [overallDeduction, setOverallDeduction] = useState(0);
-  const [receivedNow, setReceivedNow] = useState(100000);
+  const [receivedNow, setReceivedNow] = useState(0);
   const [payMethod, setPayMethod] = useState('Bank Transfer');
   const [notes, setNotes] = useState('');
-  const [stockOverride, setStockOverride] = useState(false);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [custModalOpen, setCustModalOpen] = useState(false);
   const [cName, setCName] = useState('');
   const [cPhone, setCPhone] = useState('');
+  const [cAddress, setCAddress] = useState('');
+  const [cStatus, setCStatus] = useState<'Active' | 'Inactive'>('Active');
+  const [cNotes, setCNotes] = useState('');
   const [cErr, setCErr] = useState<string | null>(null);
 
   useEffect(() => {
@@ -118,7 +120,7 @@ export const AaratSaleFormPage: React.FC = () => {
     const grandTotal = Math.max(0, subtotal - roundPKR(overallDeduction));
     const effectiveReceived = Math.min(grandTotal, roundPKR(receivedNow));
     const remaining = Math.max(0, grandTotal - effectiveReceived);
-    const stockBlocked = hasExceeded && !stockOverride;
+    const stockBlocked = hasExceeded;
     const payStatus =
       effectiveReceived === 0 ? 'Unpaid' : remaining === 0 ? 'Paid' : 'Partially Paid';
 
@@ -134,7 +136,7 @@ export const AaratSaleFormPage: React.FC = () => {
       stockBlocked,
       payStatus,
     };
-  }, [rows, commodities, overallDeduction, receivedNow, stockOverride]);
+  }, [rows, commodities, overallDeduction, receivedNow]);
 
   const primaryRow = rows[0];
   const primaryCommodity =
@@ -196,29 +198,40 @@ export const AaratSaleFormPage: React.FC = () => {
   const handleAddCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     setCErr(null);
-    const parsed = partySchema.safeParse({
+    const parsed = customerPartySchema.safeParse({
       name: cName,
       phone: cPhone,
-      villageOrAddress: 'Okara',
+      address: cAddress,
       openingBalance: 0,
+      openingAaratBalance: 0,
+      status: cStatus,
+      notes: cNotes,
     });
     if (!parsed.success) {
-      setCErr(parsed.error.issues[0]?.message || 'Invalid customer');
+      setCErr(parsed.error.issues[0]?.message || 'Invalid customer details');
       return;
     }
-    const created = await khataService.addCustomer({
-      name: parsed.data.name,
-      phone: parsed.data.phone,
-      address: 'Okara',
-      openingBalance: 0,
-      status: 'Active',
-    });
-    await queryClient.invalidateQueries({ queryKey: ['customers'] });
-    setCustomerCode(created.code);
-    setCustModalOpen(false);
-    setCName('');
-    setCPhone('');
-    showToast(`Customer "${created.name}" added and selected`, 'success');
+    try {
+      const created = await khataService.addCustomer({
+        name: parsed.data.name,
+        phone: parsed.data.phone,
+        address: parsed.data.address,
+        openingBalance: 0,
+        status: parsed.data.status,
+        ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
+      });
+      await queryClient.invalidateQueries({ queryKey: ['customers'] });
+      setCustomerCode(created.code);
+      setCustModalOpen(false);
+      setCName('');
+      setCPhone('');
+      setCAddress('');
+      setCStatus('Active');
+      setCNotes('');
+      showToast(`Customer "${created.name}" added and selected`, 'success');
+    } catch (err) {
+      setCErr(err instanceof Error ? err.message : 'Unable to save customer');
+    }
   };
 
   const addRow = () => {
@@ -334,11 +347,13 @@ export const AaratSaleFormPage: React.FC = () => {
               onChange={(e) => setCustomerCode(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
             >
-              {customers.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.name} — {c.phone}
-                </option>
-              ))}
+              {customers
+                .filter((c) => c.status === 'Active' || c.code === customerCode)
+                .map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name} — {c.phone}
+                  </option>
+                ))}
             </select>
           </div>
 
@@ -504,11 +519,13 @@ export const AaratSaleFormPage: React.FC = () => {
                         }}
                         className="w-full px-3 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-sm"
                       >
-                        {commodities.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.name}
-                          </option>
-                        ))}
+                        {commodities
+                          .filter((c) => c.status === 'Active' || c.code === r.commodityCode)
+                          .map((c) => (
+                            <option key={c.code} value={c.code}>
+                              {c.name}
+                            </option>
+                          ))}
                       </select>
                     </td>
                     <td className="px-3 py-3 font-label text-label-md text-light-on-secondary-container whitespace-nowrap tabular-nums">
@@ -587,23 +604,12 @@ export const AaratSaleFormPage: React.FC = () => {
         </div>
 
         {metrics.hasExceeded && (
-          <div className="mx-4 mt-3 px-4 py-3 rounded bg-error-95 border border-error/30 text-error-30 font-body text-body-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[18px]">warning</span>
-              <span>
-                Requested quantity exceeds available commodity stock. Posting is blocked unless
-                overridden.
-              </span>
-            </div>
-            <label className="inline-flex items-center gap-2 font-label text-label-md cursor-pointer shrink-0">
-              <input
-                type="checkbox"
-                checked={stockOverride}
-                onChange={(e) => setStockOverride(e.target.checked)}
-                className="rounded border-error text-error-30"
-              />
-              <span>Authorized Override (Audited)</span>
-            </label>
+          <div className="mx-4 mt-3 px-4 py-3 rounded bg-error-95 border border-error/30 text-error-30 font-body text-body-sm flex items-center gap-2">
+            <span className="material-symbols-outlined text-[18px]">warning</span>
+            <span>
+              Requested quantity exceeds available commodity stock. Record an Aarat Purchase or
+              reduce the sale quantity before posting.
+            </span>
           </div>
         )}
 
@@ -837,42 +843,96 @@ export const AaratSaleFormPage: React.FC = () => {
         open={custModalOpen}
         onClose={() => setCustModalOpen(false)}
         title="Add New Customer"
-        maxWidthClass="max-w-md"
+        maxWidthClass="max-w-lg"
       >
-        <form onSubmit={handleAddCustomer} className="flex flex-col gap-4">
+        <form onSubmit={handleAddCustomer} className="flex flex-col gap-4" noValidate>
           {cErr && <div className="px-3 py-2 rounded bg-error-95 text-error-30 text-sm">{cErr}</div>}
-          <div>
-            <label
-              htmlFor="new-cust-name"
-              className="block font-label text-label-lg text-light-on-surface mb-1.5"
-            >
-              Customer Name <span className="text-error-30">*</span>
-            </label>
-            <input
-              id="new-cust-name"
-              type="text"
-              required
-              value={cName}
-              onChange={(e) => setCName(e.target.value)}
-              placeholder="e.g. Bismillah Rice Mills"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-cust-name"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Customer Name <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-cust-name"
+                type="text"
+                required
+                value={cName}
+                onChange={(e) => setCName(e.target.value)}
+                placeholder="e.g. Bismillah Rice Mills"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-cust-phone"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Phone Number <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-cust-phone"
+                type="tel"
+                required
+                value={cPhone}
+                onChange={(e) => setCPhone(e.target.value)}
+                placeholder="0300-1234567"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-cust-addr"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                City / Mandi Address <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-cust-addr"
+                type="text"
+                required
+                value={cAddress}
+                onChange={(e) => setCAddress(e.target.value)}
+                placeholder="e.g. Depalpur Road, Okara"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-cust-status"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Status
+              </label>
+              <select
+                id="new-cust-status"
+                value={cStatus}
+                onChange={(e) => setCStatus(e.target.value as 'Active' | 'Inactive')}
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
           </div>
           <div>
             <label
-              htmlFor="new-cust-phone"
+              htmlFor="new-cust-notes"
               className="block font-label text-label-lg text-light-on-surface mb-1.5"
             >
-              Phone Number <span className="text-error-30">*</span>
+              Notes (Optional)
             </label>
-            <input
-              id="new-cust-phone"
-              type="tel"
-              required
-              value={cPhone}
-              onChange={(e) => setCPhone(e.target.value)}
-              placeholder="0300-1234567"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+            <textarea
+              id="new-cust-notes"
+              rows={2}
+              value={cNotes}
+              onChange={(e) => setCNotes(e.target.value)}
+              placeholder="Wholesale buyer notes..."
+              className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
             />
           </div>
           <div className="pt-2 flex items-center justify-end gap-2.5">

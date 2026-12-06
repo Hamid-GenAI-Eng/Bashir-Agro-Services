@@ -18,6 +18,7 @@ export const createFarmerSchema = z.object({
   village: z.string().trim().min(2, 'Village is required.').max(180),
   tehsil: z.string().trim().max(120).optional().nullable(),
   openingBalance: z.coerce.number().min(0).max(999_999_999).default(0),
+  openingDate: isoDateSchema.optional(),
   status: entityStatusSchema.default('Active'),
   notes: z.string().trim().max(1000).optional().nullable(),
 });

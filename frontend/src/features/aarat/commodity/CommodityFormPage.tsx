@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
-import { formatNumber, formatPKR, todayIsoDate } from '@/lib/formatters';
+import { formatNumber, formatPKR } from '@/lib/formatters';
 import { Commodity } from '@/types/domain';
 import { useToast } from '@/contexts/ToastContext';
 
@@ -20,19 +20,16 @@ export const CommodityFormPage: React.FC = () => {
     enabled: Boolean(editCode),
   });
 
-  const [code, setCode] = useState('CMD-107');
+  const [code, setCode] = useState('AUTO');
   const [name, setName] = useState('');
   const [variety, setVariety] = useState('');
   const [category, setCategory] = useState<Commodity['category']>('Rice / Paddy');
   const [description, setDescription] = useState('');
-  const [baseUnit, setBaseUnit] = useState<'KG' | 'Ton'>('KG');
-  const [tradeUnit, setTradeUnit] = useState<'Mann' | 'KG' | 'Bag'>('Mann');
   const [kgPerMann, setKgPerMann] = useState('40');
-  const [minAlertMann, setMinAlertMann] = useState('100');
-  const [avgRate, setAvgRate] = useState('4200');
-  const [refSaleRate, setRefSaleRate] = useState('4550');
-  const [availMann, setAvailMann] = useState('150');
-  const [openingDate, setOpeningDate] = useState(() => todayIsoDate());
+  const [minAlertMann, setMinAlertMann] = useState('25');
+  const [avgRate, setAvgRate] = useState('0');
+  const [refSaleRate, setRefSaleRate] = useState('0');
+  const [errMsg, setErrMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (existing) {
@@ -42,7 +39,6 @@ export const CommodityFormPage: React.FC = () => {
       setCategory(existing.category);
       setDescription(existing.description || '');
       setKgPerMann(String(existing.kgPerMann));
-      setAvailMann(String(existing.availMann));
       setMinAlertMann(String(existing.minAlertMann));
       setAvgRate(String(existing.avgRatePerMann));
       setRefSaleRate(String(existing.refSaleRatePerMann));
@@ -54,37 +50,40 @@ export const CommodityFormPage: React.FC = () => {
   const spreadDiff = sellVal - buyVal;
   const spreadPct = buyVal > 0 ? ((spreadDiff / buyVal) * 100).toFixed(1) : '0.0';
   const kgFactor = Math.max(1, Number(kgPerMann) || 40);
-  const openQtyNum = Math.max(0, Number(availMann) || 0);
-  const normalizedKg = Math.round(openQtyNum * kgFactor);
 
   const handleSave = async (andAnother: boolean) => {
+    setErrMsg(null);
     if (!name.trim()) {
-      showToast('Please enter a commodity name', 'error');
+      setErrMsg('Please enter a commodity name');
       return;
     }
-    await aaratService.saveCommodity({
-      code: code.trim(),
-      name: name.trim(),
-      variety: variety.trim() || 'Standard Grade',
-      category,
-      kgPerMann: kgFactor,
-      availMann: isEdit && existing ? existing.availMann : openQtyNum,
-      minAlertMann: Math.max(0, Number(minAlertMann) || 0),
-      avgRatePerMann: Math.max(0, buyVal),
-      refSaleRatePerMann: Math.max(0, sellVal),
-      description: description.trim() || undefined,
-      status: 'Active',
-    });
+    try {
+      await aaratService.saveCommodity({
+        code: code.trim() || 'AUTO',
+        name: name.trim(),
+        variety: variety.trim() || 'Standard Grade',
+        category,
+        kgPerMann: kgFactor,
+        availMann: isEdit && existing ? existing.availMann : 0,
+        minAlertMann: Math.max(0, Number(minAlertMann) || 0),
+        avgRatePerMann: Math.max(0, buyVal),
+        refSaleRatePerMann: Math.max(0, sellVal),
+        description: description.trim() || undefined,
+        status: existing?.status ?? 'Active',
+      });
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Unable to save commodity');
+      return;
+    }
     await queryClient.invalidateQueries();
     if (andAnother) {
       showToast(`Saved "${name}"! Ready for next commodity.`, 'success');
-      setCode(`CMD-${Math.floor(108 + Math.random() * 800)}`);
+      setCode('AUTO');
       setName('');
       setVariety('');
       setDescription('');
-      setAvailMann('0');
     } else {
-      showToast(`Commodity "${name}" saved to Commodity Stock!`, 'success');
+      showToast(`Commodity "${name}" added to catalog! Add stock via Aarat Purchases.`, 'success');
       navigate('/aarat/commodities');
     }
   };
@@ -120,6 +119,12 @@ export const CommodityFormPage: React.FC = () => {
           </div>
         </div>
       </header>
+
+      {errMsg && (
+        <div className="px-4 py-3 rounded-md bg-error-95 border border-error/30 text-error-30 font-body text-body-sm">
+          {errMsg}
+        </div>
+      )}
 
       <form
         id="add-commodity-form"
@@ -246,15 +251,13 @@ export const CommodityFormPage: React.FC = () => {
               <label htmlFor="base-unit" className="font-label text-label-lg text-light-on-surface">
                 Base Stock Unit
               </label>
-              <select
+              <input
                 id="base-unit"
-                value={baseUnit}
-                onChange={(e) => setBaseUnit(e.target.value as 'KG' | 'Ton')}
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-              >
-                <option value="KG">KG</option>
-                <option value="Ton">Ton</option>
-              </select>
+                type="text"
+                value="KG"
+                readOnly
+                className="w-full px-3.5 py-2.5 rounded bg-light-background border border-light-outline text-light-on-surface-variant font-body text-body-md cursor-not-allowed"
+              />
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -264,16 +267,13 @@ export const CommodityFormPage: React.FC = () => {
               >
                 Trading Unit
               </label>
-              <select
+              <input
                 id="trade-unit"
-                value={tradeUnit}
-                onChange={(e) => setTradeUnit(e.target.value as 'Mann' | 'KG' | 'Bag')}
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-              >
-                <option value="Mann">Mann</option>
-                <option value="KG">KG</option>
-                <option value="Bag">100 KG Bag</option>
-              </select>
+                type="text"
+                value="Mann"
+                readOnly
+                className="w-full px-3.5 py-2.5 rounded bg-light-background border border-light-outline text-light-on-surface-variant font-body text-body-md cursor-not-allowed"
+              />
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -389,92 +389,25 @@ export const CommodityFormPage: React.FC = () => {
           </div>
         </section>
 
-        {/* Section D: Controlled Opening Stock (Add Mode) or Edit-Mode Audit Notice */}
-        {!isEdit ? (
-          <section
-            aria-label="Opening Stock"
-            className="bg-light-surface border border-light-outline rounded-md p-6 flex flex-col gap-5"
-          >
-            <header className="pb-3 border-b border-light-outline flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-headline text-headline-md text-light-on-surface">
-                  Opening Stock Movement
-                </h2>
-                <p className="font-body text-body-sm text-light-on-surface-variant">
-                  Recorded as a separate opening-stock movement (OPEN-COM-*), never a fake purchase.
-                </p>
-              </div>
-              <span className="px-2.5 py-0.5 rounded-full bg-primary-95 text-light-on-primary-container font-label text-label-md">
-                Opening Movement
-              </span>
-            </header>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label
-                  htmlFor="open-qty"
-                  className="font-label text-label-lg text-light-on-surface"
-                >
-                  Opening Quantity (Mann)
-                </label>
-                <input
-                  id="open-qty"
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  value={availMann}
-                  onChange={(e) => setAvailMann(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="open-kg" className="font-label text-label-lg text-light-on-surface">
-                  Normalized Base Qty (KG)
-                </label>
-                <input
-                  id="open-kg"
-                  type="text"
-                  value={`${formatNumber(normalizedKg)} KG`}
-                  readOnly
-                  className="w-full px-3.5 py-2.5 rounded bg-light-background border border-light-outline text-light-on-surface-variant font-body text-body-md tabular-nums cursor-not-allowed"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label
-                  htmlFor="open-date"
-                  className="font-label text-label-lg text-light-on-surface"
-                >
-                  Opening Stock Date
-                </label>
-                <input
-                  id="open-date"
-                  type="date"
-                  value={openingDate}
-                  onChange={(e) => setOpeningDate(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
-                />
-              </div>
-            </div>
-          </section>
-        ) : (
-          <section className="bg-tertiary-95 border border-harvest-amber/40 rounded-md p-5 flex items-start gap-3">
-            <span className="material-symbols-outlined text-[20px] text-tertiary-40 mt-0.5">
-              lock
+        {/* Catalog Stock Policy Notice */}
+        <section
+          aria-label="Stock Policy Notice"
+          className="bg-primary-99 border border-light-primary/25 rounded-md p-5 flex items-start gap-3"
+        >
+          <span className="material-symbols-outlined text-[20px] text-light-primary mt-0.5">
+            grain
+          </span>
+          <div className="flex flex-col gap-1">
+            <span className="font-headline text-headline-sm text-light-on-primary-container">
+              Commodity Stock Increases Only via Aarat Purchases
             </span>
-            <div className="flex flex-col gap-1">
-              <span className="font-headline text-headline-sm text-light-on-tertiary-container">
-                Stock Quantity Protected During Metadata Edit
-              </span>
-              <p className="font-body text-body-sm text-light-on-tertiary-container">
-                Editing commodity details will not overwrite current available stock (
-                {formatNumber(existing?.availMann ?? 0, 2)} Mann). Use{' '}
-                <strong>Stock Adjustment</strong> from Commodity Stock to change quantities.
-              </p>
-            </div>
-          </section>
-        )}
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              {isEdit
+                ? `Editing commodity catalog details will not overwrite current stock (${formatNumber(existing?.availMann ?? 0, 2)} Mann). Record an Aarat Purchase to add stock.`
+                : 'New commodities start at 0 Mann and immediately appear in the Aarat Purchases commodity dropdown.'}
+            </p>
+          </div>
+        </section>
 
         {/* Form Actions */}
         <footer className="flex flex-wrap items-center justify-end gap-3 pt-2 pb-6">

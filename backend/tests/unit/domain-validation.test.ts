@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { saveCommoditySchema } from '../../src/modules/aarat/commodities/commodities.schema.js';
+import { adjustCommoditySchema, saveCommoditySchema } from '../../src/modules/aarat/commodities/commodities.schema.js';
 import { saveAaratPurchaseSchema } from '../../src/modules/aarat/purchases/aaratPurchases.schema.js';
 import { saveAaratSaleSchema } from '../../src/modules/aarat/sales/aaratSales.schema.js';
-import { receiveCustomerPaymentSchema } from '../../src/modules/store/customers/customers.schema.js';
+import {
+  receiveCustomerPaymentSchema,
+  updateCustomerSchema,
+} from '../../src/modules/store/customers/customers.schema.js';
 import { adjustStockSchema, createProductSchema } from '../../src/modules/store/products/products.schema.js';
 import { savePurchaseSchema } from '../../src/modules/store/purchases/purchases.schema.js';
 import { saveSaleSchema } from '../../src/modules/store/sales/sales.schema.js';
+import { updateSupplierSchema } from '../../src/modules/store/suppliers/suppliers.schema.js';
 
 describe('Domain Zod validation schemas', () => {
   it('enforces valid Store product & stock adjustment payloads', () => {
@@ -38,6 +42,66 @@ describe('Domain Zod validation schemas', () => {
         mode: 'Reduce Stock (−)',
         qty: 5,
         reason: 'Damaged bags write-off',
+      }).success,
+    ).toBe(true);
+
+    expect(
+      adjustStockSchema.safeParse({
+        mode: 'Add Stock (+)',
+        qty: 5,
+        reason: 'Manual addition',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createProductSchema.safeParse({
+        name: 'New Seed',
+        category: 'Seeds',
+        brand: 'Kissan',
+        packing: '50 kg Bag',
+        unit: 'Bag',
+        availableQty: 10,
+        purchasePrice: 5000,
+        salePrice: 5500,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      adjustCommoditySchema.safeParse({
+        mode: 'Add Stock (+)',
+        qtyMann: 5,
+        reason: 'Manual addition',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      saveCommoditySchema.safeParse({
+        name: 'Basmati Paddy',
+        variety: 'Super Kernel',
+        category: 'Rice / Paddy',
+        kgPerMann: 40,
+        availMann: 20,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      updateSupplierSchema.safeParse({
+        name: 'Engro Agro',
+        contactPerson: 'Mian Tariq',
+        phone: '0300-4128901',
+        address: 'Grain Market Road, Okara',
+        status: 'Active',
+        notes: 'Updated details',
+      }).success,
+    ).toBe(true);
+
+    expect(
+      updateCustomerSchema.safeParse({
+        name: 'Chaudhary Aslam',
+        phone: '0301-7654321',
+        address: 'Chak 22/GD, Okara',
+        status: 'Active',
+        notes: 'VIP buyer',
       }).success,
     ).toBe(true);
   });

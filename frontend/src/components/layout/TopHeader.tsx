@@ -69,8 +69,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ sidebarCollapsed, onToggle
     navigate('/login', { replace: true });
   };
 
-  const displayName =  'Abdul Ghaffar';
-  const displayRole =  'Owner';
+  const displayName = user?.name || 'Owner';
+  const displayRole = user?.role || 'Owner';
 
   return (
     <>
@@ -125,7 +125,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ sidebarCollapsed, onToggle
             data-design-text-token="body-sm"
             className="hidden sm:inline font-body text-body-sm text-light-on-surface-variant whitespace-nowrap"
           >
-            Wednesday, 02 Dec 2026
+            {new Date().toLocaleDateString('en-US', {
+              weekday: 'long',
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+            })}
           </span>
         </div>
 

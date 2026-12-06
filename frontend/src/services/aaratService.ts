@@ -30,6 +30,7 @@ export const aaratService = {
     village: string;
     tehsil?: string;
     openingBalance: number;
+    openingDate?: string;
     status: 'Active' | 'Inactive';
     notes?: string;
   }): Promise<Farmer> {
@@ -155,7 +156,7 @@ export const aaratService = {
 
   async adjustCommodity(
     code: string,
-    mode: 'Add Stock (+)' | 'Reduce Stock (−)' | 'Set Exact Quantity',
+    mode: 'Reduce Stock (−)',
     qtyMann: number,
     reason: string,
   ): Promise<void> {

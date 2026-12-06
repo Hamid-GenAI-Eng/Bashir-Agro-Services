@@ -20,18 +20,15 @@ export const ProductFormPage: React.FC = () => {
     enabled: Boolean(editCode),
   });
 
-  const [code, setCode] = useState('AGR-SD-112');
+  const [code, setCode] = useState('AUTO');
   const [name, setName] = useState('');
   const [category, setCategory] = useState<Product['category']>('Seeds');
   const [brand, setBrand] = useState('');
-  const [description, setDescription] = useState('');
   const [packing, setPacking] = useState('50 KG');
   const [unit, setUnit] = useState('Bag');
-  const [purchasePrice, setPurchasePrice] = useState('6200');
-  const [salePrice, setSalePrice] = useState('7100');
-  const [minStock, setMinStock] = useState('25');
-  const [openingQty, setOpeningQty] = useState('48');
-  const [openingDate, setOpeningDate] = useState('2026-12-02');
+  const [purchasePrice, setPurchasePrice] = useState('0');
+  const [salePrice, setSalePrice] = useState('0');
+  const [minStock, setMinStock] = useState('10');
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,7 +42,6 @@ export const ProductFormPage: React.FC = () => {
       setPurchasePrice(String(existing.purchasePrice));
       setSalePrice(String(existing.salePrice));
       setMinStock(String(existing.minStock));
-      setOpeningQty(String(existing.availableQty));
     }
   }, [existing]);
 
@@ -57,7 +53,7 @@ export const ProductFormPage: React.FC = () => {
   const saveProduct = async (andAnother: boolean) => {
     setErrMsg(null);
     const parsed = productSchema.safeParse({
-      code,
+      code: code.trim() || 'AUTO',
       name,
       category,
       brand,
@@ -66,7 +62,6 @@ export const ProductFormPage: React.FC = () => {
       purchasePrice,
       salePrice,
       minStock,
-      openingQty,
     });
     if (!parsed.success) {
       setErrMsg(parsed.error.issues[0]?.message || 'Please check product fields');
@@ -80,30 +75,33 @@ export const ProductFormPage: React.FC = () => {
           : parsed.data.unit === 'Pack' || parsed.data.unit === 'Packet'
             ? 'Packets'
             : parsed.data.unit;
-    await stockService.saveProduct({
-      code: parsed.data.code,
-      name: parsed.data.name,
-      category: parsed.data.category,
-      brand: parsed.data.brand,
-      packing: parsed.data.packing,
-      unit: unitPlural,
-      availableQty: parsed.data.openingQty,
-      minStock: parsed.data.minStock,
-      purchasePrice: parsed.data.purchasePrice,
-      salePrice: parsed.data.salePrice,
-      status: 'Active',
-      isEdit,
-    });
+    try {
+      await stockService.saveProduct({
+        code: parsed.data.code,
+        name: parsed.data.name,
+        category: parsed.data.category,
+        brand: parsed.data.brand,
+        packing: parsed.data.packing,
+        unit: unitPlural,
+        availableQty: isEdit && existing ? existing.availableQty : 0,
+        minStock: parsed.data.minStock,
+        purchasePrice: parsed.data.purchasePrice,
+        salePrice: parsed.data.salePrice,
+        status: 'Active',
+        isEdit,
+      });
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Unable to save product');
+      return;
+    }
     await queryClient.invalidateQueries();
     if (andAnother) {
       showToast(`Saved "${parsed.data.name}"! Form cleared for next product.`, 'success');
-      setCode(`AGR-SD-${Math.floor(200 + Math.random() * 799)}`);
+      setCode('AUTO');
       setName('');
       setBrand('');
-      setDescription('');
-      setOpeningQty('0');
     } else {
-      showToast(`Product "${parsed.data.name}" saved to stock!`, 'success');
+      showToast(`Product "${parsed.data.name}" added to catalog! Add stock via Store Purchases.`, 'success');
       navigate('/stock');
     }
   };
@@ -177,7 +175,7 @@ export const ProductFormPage: React.FC = () => {
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="prod-sku" className="font-label text-label-lg text-light-on-surface">
-                Product Code / SKU
+                Product Code / SKU (Leave &apos;AUTO&apos; to generate)
               </label>
               <input
                 id="prod-sku"
@@ -186,7 +184,7 @@ export const ProductFormPage: React.FC = () => {
                 readOnly={isEdit}
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
-                placeholder="e.g. AGR-SD-101"
+                placeholder="AUTO or e.g. AGR-SD-101"
                 className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
               />
             </div>
@@ -220,20 +218,6 @@ export const ProductFormPage: React.FC = () => {
                 value={brand}
                 onChange={(e) => setBrand(e.target.value)}
                 placeholder="e.g. Guard Seeds, Engro, FFC, Bayer"
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5 sm:col-span-2">
-              <label htmlFor="prod-desc" className="font-label text-label-lg text-light-on-surface">
-                Description (Optional)
-              </label>
-              <textarea
-                id="prod-desc"
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Short note about crop season, grade, or usage..."
                 className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
               />
             </div>
@@ -362,59 +346,23 @@ export const ProductFormPage: React.FC = () => {
           </div>
         </section>
 
-        {/* Section D: Opening Stock */}
+        {/* Catalog Stock Policy Notice */}
         <section
-          aria-label="Opening Stock"
-          className="bg-light-surface border border-light-outline rounded-md p-6 flex flex-col gap-5"
+          aria-label="Stock Policy Notice"
+          className="bg-primary-99 border border-light-primary/25 rounded-md p-5 flex items-start gap-3"
         >
-          <header className="pb-3 border-b border-light-outline">
-            <h2 className="font-headline text-headline-md text-light-on-surface">Opening Stock</h2>
+          <span className="material-symbols-outlined text-[20px] text-light-primary mt-0.5">
+            inventory_2
+          </span>
+          <div className="flex flex-col gap-1">
+            <span className="font-headline text-headline-sm text-light-on-primary-container">
+              Stock Quantities Are Added Only via Store Purchases
+            </span>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              Initial stock on hand when adding this product. Future stock updates automatically via
-              Purchases, Sales, or Stock Adjustments.
+              {isEdit
+                ? `Editing catalog details preserves current stock (${existing?.availableQty ?? 0} ${unit}). Record a Store Purchase to add more inventory.`
+                : 'New products are registered in the catalog with 0 stock and immediately appear in the Store Purchases product dropdown.'}
             </p>
-          </header>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="open-qty" className="font-label text-label-lg text-light-on-surface">
-                Opening Quantity
-              </label>
-              <input
-                id="open-qty"
-                type="number"
-                min={0}
-                value={openingQty}
-                onChange={(e) => setOpeningQty(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="open-unit" className="font-label text-label-lg text-light-on-surface">
-                Unit
-              </label>
-              <input
-                id="open-unit"
-                type="text"
-                value={unit}
-                readOnly
-                className="w-full px-3.5 py-2.5 rounded bg-light-background border border-light-outline text-light-on-surface-variant font-body text-body-md cursor-not-allowed"
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="open-date" className="font-label text-label-lg text-light-on-surface">
-                Opening Stock Date
-              </label>
-              <input
-                id="open-date"
-                type="date"
-                value={openingDate}
-                onChange={(e) => setOpeningDate(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
-              />
-            </div>
           </div>
         </section>
 

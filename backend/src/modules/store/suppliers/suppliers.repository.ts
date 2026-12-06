@@ -13,7 +13,10 @@ import type {
   CreateSupplierRecordInput,
   KhataLedgerEntryDto,
   StoredSupplier,
+  UpdateSupplierRecordInput,
 } from './suppliers.types.js';
+import { storePurchases } from '../../../core/database/schema/index.js';
+import { and } from 'drizzle-orm';
 
 export interface SuppliersRepository {
   withTransaction<T>(fn: (txRepo: SuppliersRepository) => Promise<T>): Promise<T>;
@@ -23,6 +26,8 @@ export interface SuppliersRepository {
   findByCodeForUpdate(code: string): Promise<StoredSupplier | null>;
   findByIdForUpdate(id: string): Promise<StoredSupplier | null>;
   create(input: CreateSupplierRecordInput): Promise<StoredSupplier>;
+  updateMetadata(id: string, input: UpdateSupplierRecordInput): Promise<StoredSupplier>;
+  sumPostedUnpaidBills(supplierId: string): Promise<string>;
   updateBalanceAndLastTx(id: string, currentBalance: string, lastTxDate: Date): Promise<StoredSupplier>;
   createPayment(input: CreateSupplierPaymentInput): Promise<void>;
   createKhataEntry(input: CreateSupplierKhataEntryInput): Promise<void>;
@@ -153,6 +158,39 @@ export class DrizzleSuppliersRepository implements SuppliersRepository {
       throw new Error('Failed to create supplier record.');
     }
     return toStoredSupplier(created);
+  }
+
+  async updateMetadata(id: string, input: UpdateSupplierRecordInput): Promise<StoredSupplier> {
+    const rows = await this.db
+      .update(storeSuppliers)
+      .set({
+        initials: input.initials,
+        name: input.name,
+        contactPerson: input.contactPerson,
+        phone: input.phone,
+        address: input.address,
+        status: input.status,
+        notes: input.notes,
+        updatedAt: new Date(),
+      })
+      .where(eq(storeSuppliers.id, id))
+      .returning();
+
+    const updated = rows[0];
+    if (!updated) {
+      throw new Error('Failed to update supplier metadata.');
+    }
+    return toStoredSupplier(updated);
+  }
+
+  async sumPostedUnpaidBills(supplierId: string): Promise<string> {
+    const rows = await this.db
+      .select({
+        unpaid: sql<string>`COALESCE(SUM(${storePurchases.totalAmount} - ${storePurchases.paidAmount}), '0.00')`,
+      })
+      .from(storePurchases)
+      .where(and(eq(storePurchases.supplierId, supplierId), eq(storePurchases.status, 'Posted')));
+    return rows[0]?.unpaid ?? '0.00';
   }
 
   async updateBalanceAndLastTx(

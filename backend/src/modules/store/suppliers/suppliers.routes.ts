@@ -8,6 +8,7 @@ import {
   makeSupplierPaymentSchema,
   supplierCodeParamSchema,
   supplierPaymentParamSchema,
+  updateSupplierSchema,
 } from './suppliers.schema.js';
 import { defaultSuppliersService, type SuppliersService } from './suppliers.service.js';
 
@@ -18,6 +19,17 @@ export function createSuppliersRouter(service: SuppliersService = defaultSupplie
   router.get('/', validateQuery(paginationQuerySchema), controller.list);
   router.post('/', optionalIdempotency, validateBody(createSupplierSchema), controller.create);
   router.get('/:codeOrName', validateParams(supplierCodeParamSchema), controller.getOne);
+  router.put(
+    '/:code',
+    validateParams(supplierPaymentParamSchema),
+    validateBody(updateSupplierSchema),
+    controller.update,
+  );
+  router.patch(
+    '/:code/toggle-status',
+    validateParams(supplierPaymentParamSchema),
+    controller.toggleStatus,
+  );
   router.post(
     '/:code/payments',
     optionalIdempotency,

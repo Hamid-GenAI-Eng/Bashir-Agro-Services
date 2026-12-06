@@ -19,6 +19,7 @@ import {
 import type {
   CreateCustomerInput,
   ReceiveCustomerPaymentInput,
+  UpdateCustomerInput,
 } from './customers.schema.js';
 import type { CustomerDto, StoredCustomer } from './customers.types.js';
 
@@ -32,6 +33,7 @@ export function toCustomerDto(row: StoredCustomer): CustomerDto {
     phone: row.phone,
     address: row.address,
     openingStoreBalance: toMoneyNumber(row.openingStoreBalance),
+    openingAaratBalance: toMoneyNumber(row.openingAaratBalance),
     storeBalance: toMoneyNumber(row.storeBalance),
     aaratBalance: toMoneyNumber(row.aaratBalance),
     lastTx: formatDisplayDate(isoDate),
@@ -70,6 +72,8 @@ export class CustomersService {
       const now = new Date();
       const hasStoreOpening = compareDecimal(openStoreStr, 0) > 0;
       const hasAaratOpening = compareDecimal(openAaratStr, 0) > 0;
+      const openingDate = input.openingDate ?? toIsoDate(now);
+      const openingTs = new Date(`${openingDate}T12:00:00Z`);
 
       const created = await txRepo.create({
         code,
@@ -81,7 +85,7 @@ export class CustomersService {
         openingAaratBalance: openAaratStr,
         storeBalance: openStoreStr,
         aaratBalance: openAaratStr,
-        lastTxDate: hasStoreOpening || hasAaratOpening ? now : null,
+        lastTxDate: hasStoreOpening || hasAaratOpening ? openingTs : null,
         status: input.status,
         notes: input.notes ?? null,
       });
@@ -89,7 +93,7 @@ export class CustomersService {
       if (hasStoreOpening) {
         await txRepo.createStoreKhataEntry({
           customerId: created.id,
-          entryDate: toIsoDate(now),
+          entryDate: openingDate,
           referenceNo: code,
           entryType: 'Opening',
           description: 'Opening Agriculture Store balance',
@@ -104,7 +108,7 @@ export class CustomersService {
       if (hasAaratOpening) {
         await txRepo.createAaratKhataEntry({
           customerId: created.id,
-          entryDate: toIsoDate(now),
+          entryDate: openingDate,
           referenceNo: code,
           entryType: 'Opening',
           description: 'Opening Aarat Trading balance',
@@ -117,6 +121,47 @@ export class CustomersService {
       }
 
       return toCustomerDto(created);
+    });
+  }
+
+  async update(code: string, input: UpdateCustomerInput): Promise<CustomerDto> {
+    return this.repo.withTransaction(async (txRepo) => {
+      const existing = await txRepo.findByCodeForUpdate(code);
+      if (!existing) {
+        throw new NotFoundError('Customer not found.');
+      }
+
+      const updated = await txRepo.updateMetadata(existing.id, {
+        initials: deriveInitials(input.name),
+        name: input.name,
+        phone: input.phone,
+        address: input.address,
+        status: input.status,
+        notes: input.notes ?? null,
+      });
+
+      return toCustomerDto(updated);
+    });
+  }
+
+  async toggleStatus(code: string): Promise<CustomerDto> {
+    return this.repo.withTransaction(async (txRepo) => {
+      const existing = await txRepo.findByCodeForUpdate(code);
+      if (!existing) {
+        throw new NotFoundError('Customer not found.');
+      }
+
+      const nextStatus = existing.status === 'Active' ? 'Inactive' : 'Active';
+      const updated = await txRepo.updateMetadata(existing.id, {
+        initials: existing.initials,
+        name: existing.name,
+        phone: existing.phone,
+        address: existing.address,
+        status: nextStatus,
+        notes: existing.notes,
+      });
+
+      return toCustomerDto(updated);
     });
   }
 
@@ -144,6 +189,19 @@ export class CustomersService {
           );
         }
 
+        const unpaidStoreSales = await txRepo.sumPostedUnpaidStoreSales(customer.id);
+        const unbilledOpening = subMoney(customer.storeBalance, unpaidStoreSales);
+        if (unbilledOpening.lte(0)) {
+          throw new ConflictError(
+            'Store customer payments against invoices must be recorded in the Store Sales module so sale invoices update automatically.',
+          );
+        }
+        if (compareDecimal(amountStr, unbilledOpening) > 0) {
+          throw new ConflictError(
+            `Only PKR ${toDbMoney(unbilledOpening)} of brought-forward Store opening balance can be settled directly. Receive the remaining PKR ${unpaidStoreSales} against open Store Sales.`,
+          );
+        }
+
         const nextBalance = toDbMoney(subMoney(customer.storeBalance, amountStr));
         await txRepo.createStorePayment({
           paymentNo,
@@ -163,7 +221,7 @@ export class CustomersService {
           entryDate: input.date,
           referenceNo: input.reference || paymentNo,
           entryType: 'Payment',
-          description: `Store payment received via ${input.method}`,
+          description: `Opening Store balance settlement via ${input.method}`,
           debit: '0.00',
           credit: amountStr,
           runningBalance: nextBalance,
@@ -179,6 +237,19 @@ export class CustomersService {
       if (compareDecimal(amountStr, customer.aaratBalance) > 0) {
         throw new ConflictError(
           `Payment of PKR ${amountStr} exceeds Aarat receivable balance of PKR ${customer.aaratBalance}.`,
+        );
+      }
+
+      const unpaidAaratSales = await txRepo.sumPostedUnpaidAaratSales(customer.id);
+      const unbilledAaratOpening = subMoney(customer.aaratBalance, unpaidAaratSales);
+      if (unbilledAaratOpening.lte(0)) {
+        throw new ConflictError(
+          'Aarat customer payments against invoices must be recorded in the Aarat Sales module so sale invoices update automatically.',
+        );
+      }
+      if (compareDecimal(amountStr, unbilledAaratOpening) > 0) {
+        throw new ConflictError(
+          `Only PKR ${toDbMoney(unbilledAaratOpening)} of brought-forward Aarat opening balance can be settled directly. Receive the remaining PKR ${unpaidAaratSales} against open Aarat Sales.`,
         );
       }
 
@@ -201,7 +272,7 @@ export class CustomersService {
         entryDate: input.date,
         referenceNo: input.reference || paymentNo,
         entryType: 'Payment',
-        description: `Aarat payment received via ${input.method}`,
+        description: `Opening Aarat balance settlement via ${input.method}`,
         debit: '0.00',
         credit: amountStr,
         runningBalance: nextBalance,

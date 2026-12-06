@@ -15,7 +15,11 @@ import {
   defaultSuppliersRepository,
   type SuppliersRepository,
 } from './suppliers.repository.js';
-import type { CreateSupplierInput, MakeSupplierPaymentInput } from './suppliers.schema.js';
+import type {
+  CreateSupplierInput,
+  MakeSupplierPaymentInput,
+  UpdateSupplierInput,
+} from './suppliers.schema.js';
 import type { KhataLedgerEntryDto, StoredSupplier, SupplierDto } from './suppliers.types.js';
 
 export function toSupplierDto(row: StoredSupplier): SupplierDto {
@@ -64,6 +68,8 @@ export class SuppliersService {
       const openingStr = toDbMoney(input.openingBalance, 'openingBalance');
       const now = new Date();
       const hasOpening = compareDecimal(openingStr, 0) > 0;
+      const openingDate = input.openingDate ?? toIsoDate(now);
+      const openingTs = new Date(`${openingDate}T12:00:00Z`);
 
       const created = await txRepo.create({
         code,
@@ -74,7 +80,7 @@ export class SuppliersService {
         address: input.address,
         openingBalance: openingStr,
         currentBalance: openingStr,
-        lastTxDate: hasOpening ? now : null,
+        lastTxDate: hasOpening ? openingTs : null,
         status: input.status,
         notes: input.notes ?? null,
       });
@@ -82,7 +88,7 @@ export class SuppliersService {
       if (hasOpening) {
         await txRepo.createKhataEntry({
           supplierId: created.id,
-          entryDate: toIsoDate(now),
+          entryDate: openingDate,
           referenceNo: code,
           entryType: 'Opening',
           description: 'Opening payable balance',
@@ -95,6 +101,57 @@ export class SuppliersService {
       }
 
       return toSupplierDto(created);
+    });
+  }
+
+  async update(codeOrName: string, input: UpdateSupplierInput): Promise<SupplierDto> {
+    return this.repo.withTransaction(async (txRepo) => {
+      const existing = await txRepo.findByCodeOrName(codeOrName);
+      if (!existing) {
+        throw new NotFoundError('Supplier not found.');
+      }
+      const locked = await txRepo.findByCodeForUpdate(existing.code);
+      if (!locked) {
+        throw new NotFoundError('Supplier not found.');
+      }
+
+      const updated = await txRepo.updateMetadata(locked.id, {
+        initials: deriveInitials(input.name),
+        name: input.name,
+        contactPerson: input.contactPerson ?? null,
+        phone: input.phone,
+        address: input.address,
+        status: input.status,
+        notes: input.notes ?? null,
+      });
+
+      return toSupplierDto(updated);
+    });
+  }
+
+  async toggleStatus(codeOrName: string): Promise<SupplierDto> {
+    return this.repo.withTransaction(async (txRepo) => {
+      const existing = await txRepo.findByCodeOrName(codeOrName);
+      if (!existing) {
+        throw new NotFoundError('Supplier not found.');
+      }
+      const locked = await txRepo.findByCodeForUpdate(existing.code);
+      if (!locked) {
+        throw new NotFoundError('Supplier not found.');
+      }
+
+      const nextStatus = locked.status === 'Active' ? 'Inactive' : 'Active';
+      const updated = await txRepo.updateMetadata(locked.id, {
+        initials: locked.initials,
+        name: locked.name,
+        contactPerson: locked.contactPerson,
+        phone: locked.phone,
+        address: locked.address,
+        status: nextStatus,
+        notes: locked.notes,
+      });
+
+      return toSupplierDto(updated);
     });
   }
 
@@ -114,6 +171,19 @@ export class SuppliersService {
       if (compareDecimal(paymentAmountStr, supplier.currentBalance) > 0) {
         throw new ConflictError(
           `Payment of PKR ${paymentAmountStr} exceeds current supplier payable balance of PKR ${supplier.currentBalance}.`,
+        );
+      }
+
+      const unpaidPurchaseBills = await txRepo.sumPostedUnpaidBills(supplier.id);
+      const unbilledOpening = subMoney(supplier.currentBalance, unpaidPurchaseBills);
+      if (unbilledOpening.lte(0)) {
+        throw new ConflictError(
+          'Supplier payments against purchases must be recorded in the Store Purchases module so purchase bills update automatically.',
+        );
+      }
+      if (compareDecimal(paymentAmountStr, unbilledOpening) > 0) {
+        throw new ConflictError(
+          `Only PKR ${toDbMoney(unbilledOpening)} of brought-forward opening balance can be settled directly. Settle the remaining PKR ${unpaidPurchaseBills} in the Store Purchases module.`,
         );
       }
 
@@ -140,7 +210,7 @@ export class SuppliersService {
         entryDate: input.date,
         referenceNo: input.reference || paymentNo,
         entryType: 'Payment',
-        description: `Payment made via ${input.method}`,
+        description: `Opening balance settlement via ${input.method}`,
         debit: paymentAmountStr,
         credit: '0.00',
         runningBalance: newBalance,

@@ -2,8 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { khataService } from '@/services/khataService';
-import { formatPKR } from '@/lib/formatters';
-import { partySchema } from '@/lib/validators';
+import { formatPKR, todayIsoDate } from '@/lib/formatters';
+import { customerPartySchema } from '@/lib/validators';
 import { useToast } from '@/contexts/ToastContext';
 import { RowContextMenu } from '@/components/ui/RowContextMenu';
 import { Pagination } from '@/components/ui/Pagination';
@@ -26,6 +26,9 @@ export const CustomersKhataPage: React.FC = () => {
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newAddr, setNewAddr] = useState('');
+  const [newOpenStore, setNewOpenStore] = useState('0');
+  const [newOpenAarat, setNewOpenAarat] = useState('0');
+  const [newOpenDate, setNewOpenDate] = useState(() => todayIsoDate());
   const [newNotes, setNewNotes] = useState('');
   const [newStatus, setNewStatus] = useState<'Active' | 'Inactive'>('Active');
   const [addErr, setAddErr] = useState<string | null>(null);
@@ -90,29 +93,43 @@ export const CustomersKhataPage: React.FC = () => {
   const handleAddCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     setAddErr(null);
-    const parsed = partySchema.safeParse({
+    const parsed = customerPartySchema.safeParse({
       name: newName,
       phone: newPhone,
-      villageOrAddress: newAddr,
-      openingBalance: 0,
+      address: newAddr,
+      openingBalance: newOpenStore,
+      openingAaratBalance: newOpenAarat,
+      status: newStatus,
       notes: newNotes,
     });
     if (!parsed.success) {
       setAddErr(parsed.error.issues[0]?.message || 'Invalid customer details');
       return;
     }
-    await khataService.addCustomer({
-      name: parsed.data.name,
-      phone: parsed.data.phone,
-      address: parsed.data.villageOrAddress || 'Okara',
-      openingBalance: 0,
-      status: newStatus,
-    });
+    try {
+      await khataService.addCustomer({
+        name: parsed.data.name,
+        phone: parsed.data.phone,
+        address: parsed.data.address,
+        openingBalance: parsed.data.openingBalance,
+        openingAaratBalance: parsed.data.openingAaratBalance,
+        ...(parsed.data.openingBalance > 0 || parsed.data.openingAaratBalance > 0
+          ? { openingDate: newOpenDate }
+          : {}),
+        status: parsed.data.status,
+        ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
+      });
+    } catch (err) {
+      setAddErr(err instanceof Error ? err.message : 'Unable to save customer');
+      return;
+    }
     await queryClient.invalidateQueries();
     setAddOpen(false);
     setNewName('');
     setNewPhone('');
     setNewAddr('');
+    setNewOpenStore('0');
+    setNewOpenAarat('0');
     setNewNotes('');
     setNewStatus('Active');
     showToast('Customer added to Khata list!', 'success');
@@ -516,63 +533,134 @@ export const CustomersKhataPage: React.FC = () => {
         open={addOpen}
         onClose={() => setAddOpen(false)}
         title="Add New Customer"
-        maxWidthClass="max-w-md"
+        maxWidthClass="max-w-lg"
       >
-        <form onSubmit={handleAddCustomer} className="flex flex-col gap-4">
+        <form onSubmit={handleAddCustomer} className="flex flex-col gap-4" noValidate>
           {addErr && (
             <div className="px-3 py-2 rounded bg-error-95 text-error-30 font-body text-body-sm">
               {addErr}
             </div>
           )}
-          <div>
-            <label
-              htmlFor="new-cust-name"
-              className="block font-label text-label-lg text-light-on-surface mb-1.5"
-            >
-              Customer Name <span className="text-error-30">*</span>
-            </label>
-            <input
-              id="new-cust-name"
-              type="text"
-              required
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g. Chaudhry Farms"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-cust-name"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Customer Name <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-cust-name"
+                type="text"
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="e.g. Chaudhry Farms"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-cust-phone"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Phone Number <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-cust-phone"
+                type="tel"
+                required
+                value={newPhone}
+                onChange={(e) => setNewPhone(e.target.value)}
+                placeholder="0300-0000000"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
+              />
+            </div>
           </div>
-          <div>
-            <label
-              htmlFor="new-cust-phone"
-              className="block font-label text-label-lg text-light-on-surface mb-1.5"
-            >
-              Phone Number <span className="text-error-30">*</span>
-            </label>
-            <input
-              id="new-cust-phone"
-              type="tel"
-              required
-              value={newPhone}
-              onChange={(e) => setNewPhone(e.target.value)}
-              placeholder="0300-0000000"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="new-cust-address"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                City / Mandi Address <span className="text-error-30">*</span>
+              </label>
+              <input
+                id="new-cust-address"
+                type="text"
+                required
+                value={newAddr}
+                onChange={(e) => setNewAddr(e.target.value)}
+                placeholder="e.g. Chak 42 NB, Sargodha"
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-cust-status"
+                className="block font-label text-label-lg text-light-on-surface mb-1.5"
+              >
+                Account Status
+              </label>
+              <select
+                id="new-cust-status"
+                value={newStatus}
+                onChange={(e) => setNewStatus(e.target.value as 'Active' | 'Inactive')}
+                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label
-              htmlFor="new-cust-address"
-              className="block font-label text-label-lg text-light-on-surface mb-1.5"
-            >
-              Address
-            </label>
-            <input
-              id="new-cust-address"
-              type="text"
-              value={newAddr}
-              onChange={(e) => setNewAddr(e.target.value)}
-              placeholder="e.g. Chak 42 NB, Sargodha"
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label
+                htmlFor="new-cust-open-store"
+                className="block font-label text-label-md text-light-on-surface mb-1.5"
+              >
+                Opening Store Bal. (PKR)
+              </label>
+              <input
+                id="new-cust-open-store"
+                type="number"
+                min={0}
+                value={newOpenStore}
+                onChange={(e) => setNewOpenStore(e.target.value)}
+                className="w-full px-3 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-cust-open-aarat"
+                className="block font-label text-label-md text-light-on-surface mb-1.5"
+              >
+                Opening Aarat Bal. (PKR)
+              </label>
+              <input
+                id="new-cust-open-aarat"
+                type="number"
+                min={0}
+                value={newOpenAarat}
+                onChange={(e) => setNewOpenAarat(e.target.value)}
+                className="w-full px-3 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-cust-open-date"
+                className="block font-label text-label-md text-light-on-surface mb-1.5"
+              >
+                As-Of Date
+              </label>
+              <input
+                id="new-cust-open-date"
+                type="date"
+                value={newOpenDate}
+                onChange={(e) => setNewOpenDate(e.target.value)}
+                className="w-full px-3 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+              />
+            </div>
           </div>
           <div>
             <label
@@ -586,26 +674,9 @@ export const CustomersKhataPage: React.FC = () => {
               rows={2}
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
-              placeholder="Optional customer note..."
+              placeholder="Preferred division, credit limit or remarks..."
               className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface"
             />
-          </div>
-          <div>
-            <label
-              htmlFor="new-cust-status"
-              className="block font-label text-label-lg text-light-on-surface mb-1.5"
-            >
-              Status
-            </label>
-            <select
-              id="new-cust-status"
-              value={newStatus}
-              onChange={(e) => setNewStatus(e.target.value as 'Active' | 'Inactive')}
-              className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-            >
-              <option value="Active">Active</option>
-              <option value="Inactive">Inactive</option>
-            </select>
           </div>
           <div className="pt-2 flex items-center justify-end gap-2.5">
             <button

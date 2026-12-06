@@ -11,10 +11,37 @@ import { stockService } from '@/services/stockService';
 import { khataService } from '@/services/khataService';
 import { aaratService } from '@/services/aaratService';
 import { formatNumber, formatPKR } from '@/lib/formatters';
+import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
+
+function computeNiceAxisMax(highestVal: number): number {
+  if (!Number.isFinite(highestVal) || highestVal <= 0) {
+    return 40000;
+  }
+  const rawStep = highestVal / 4;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / magnitude;
+  const niceMultipliers = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 8, 10];
+  const chosen = niceMultipliers.find((m) => m >= norm) ?? 10;
+  return Math.max(4, Math.ceil(chosen * magnitude * 4));
+}
+
+function formatAxisTick(val: number): string {
+  if (val <= 0) return 'PKR 0';
+  if (val >= 1_000_000) {
+    const m = val / 1_000_000;
+    return `PKR ${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+  }
+  if (val >= 1_000) {
+    const k = val / 1_000;
+    return `PKR ${Number.isInteger(k) ? k : k.toFixed(1)}k`;
+  }
+  return `PKR ${Math.round(val)}`;
+}
 
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const [dateRange, setDateRange] = useState<DateRangePreset>('today');
@@ -116,14 +143,22 @@ export const DashboardPage: React.FC = () => {
       })),
   ];
 
-  // Chart geometry matching prototype SVG exactly
-  const startX = 88;
-  const endX = 928;
+  // Dynamic SVG chart geometry scaling to highest sales or purchases value
+  const startX = 94;
+  const endX = 932;
   const baseY = 210;
-  const maxVal = 240000;
+  const highestChartVal = chartData.reduce(
+    (max, pt) => Math.max(max, pt.sales || 0, pt.purchases || 0),
+    0,
+  );
+  const maxVal = computeNiceAxisMax(highestChartVal);
+  const yTicks = [maxVal, maxVal * 0.75, maxVal * 0.5, maxVal * 0.25, 0];
   const chartH = 190;
   const slotW = chartData.length ? (endX - startX) / chartData.length : 100;
   const barW = Math.min(28, slotW * 0.28);
+
+  const hour = new Date().getHours();
+  const timeGreeting = hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Evening';
 
   return (
     <>
@@ -137,7 +172,7 @@ export const DashboardPage: React.FC = () => {
             data-design-text-token="headline-lg"
             className="font-headline text-headline-lg text-light-on-surface"
           >
-            Good Morning, Abdul Ghaffar!
+            {timeGreeting}, {user?.name || 'Owner'}!
           </h2>
           <p
             data-design-text-token="body-md"
@@ -270,8 +305,7 @@ export const DashboardPage: React.FC = () => {
                   role="menuitem"
                   onClick={() => {
                     setNewTxOpen(false);
-                    showToast('Opened INV-0085 to receive customer payment', 'success');
-                    navigate('/sales/INV-0085');
+                    navigate('/sales');
                   }}
                   className="flex items-center gap-3 px-3.5 py-2 hover:bg-light-surface-variant cursor-pointer text-light-on-surface"
                 >
@@ -284,8 +318,7 @@ export const DashboardPage: React.FC = () => {
                   role="menuitem"
                   onClick={() => {
                     setNewTxOpen(false);
-                    showToast('Opened ABC Seeds Khata to record supplier payment', 'success');
-                    navigate('/suppliers-khata/SUP-001');
+                    navigate('/purchases');
                   }}
                   className="flex items-center gap-3 px-3.5 py-2 hover:bg-light-surface-variant cursor-pointer text-light-on-surface"
                 >
@@ -321,7 +354,7 @@ export const DashboardPage: React.FC = () => {
             </p>
             <p className="font-body text-body-sm text-light-on-secondary-container flex items-center gap-1">
               <span className="material-symbols-outlined text-[16px]">trending_up</span>
-              <span>+12.5% compared to previous period</span>
+              <span>Store &amp; Aarat sales in selected range</span>
             </p>
           </div>
         </article>
@@ -341,8 +374,8 @@ export const DashboardPage: React.FC = () => {
               {formatPKR(kpis.todayPurchases)}
             </p>
             <p className="font-body text-body-sm text-tertiary-40 flex items-center gap-1">
-              <span className="material-symbols-outlined text-[16px]">trending_up</span>
-              <span>+8.2% compared to previous period</span>
+              <span className="material-symbols-outlined text-[16px]">inventory_2</span>
+              <span>Supplier &amp; farmer purchases in range</span>
             </p>
           </div>
         </article>
@@ -519,33 +552,37 @@ export const DashboardPage: React.FC = () => {
               role="img"
               aria-label="Sales and Purchases comparison chart"
             >
-              <line x1="72" y1="20" x2="940" y2="20" stroke="#E5EBE7" strokeWidth="1" />
-              <line x1="72" y1="67" x2="940" y2="67" stroke="#E5EBE7" strokeWidth="1" />
-              <line x1="72" y1="115" x2="940" y2="115" stroke="#E5EBE7" strokeWidth="1" />
-              <line x1="72" y1="162" x2="940" y2="162" stroke="#E5EBE7" strokeWidth="1" />
-              <line x1="72" y1="210" x2="940" y2="210" stroke="#E5EBE7" strokeWidth="1" />
+              <line x1="78" y1="20" x2="940" y2="20" stroke="#E5EBE7" strokeWidth="1" />
+              <line x1="78" y1="67" x2="940" y2="67" stroke="#E5EBE7" strokeWidth="1" />
+              <line x1="78" y1="115" x2="940" y2="115" stroke="#E5EBE7" strokeWidth="1" />
+              <line x1="78" y1="162" x2="940" y2="162" stroke="#E5EBE7" strokeWidth="1" />
+              <line x1="78" y1="210" x2="940" y2="210" stroke="#E5EBE7" strokeWidth="1" />
 
-              <text x="64" y="24" textAnchor="end" fill="#667477" fontFamily="DM Sans, sans-serif" fontSize="12">
-                PKR 240k
-              </text>
-              <text x="64" y="71" textAnchor="end" fill="#667477" fontFamily="DM Sans, sans-serif" fontSize="12">
-                PKR 180k
-              </text>
-              <text x="64" y="119" textAnchor="end" fill="#667477" fontFamily="DM Sans, sans-serif" fontSize="12">
-                PKR 120k
-              </text>
-              <text x="64" y="166" textAnchor="end" fill="#667477" fontFamily="DM Sans, sans-serif" fontSize="12">
-                PKR 60k
-              </text>
-              <text x="64" y="214" textAnchor="end" fill="#667477" fontFamily="DM Sans, sans-serif" fontSize="12">
-                PKR 0
-              </text>
+              {[24, 71, 119, 166, 214].map((yPos, i) => (
+                <text
+                  key={yPos}
+                  x="70"
+                  y={yPos}
+                  textAnchor="end"
+                  fill="#667477"
+                  fontFamily="DM Sans, sans-serif"
+                  fontSize="12"
+                >
+                  {formatAxisTick(yTicks[i] ?? 0)}
+                </text>
+              ))}
 
               <g id="chart-bars">
                 {chartData.map((d, idx) => {
                   const cx = startX + slotW * idx + slotW / 2;
-                  const salesH = Math.round((d.sales / maxVal) * chartH);
-                  const purchH = Math.round((d.purchases / maxVal) * chartH);
+                  const salesH = Math.max(
+                    0,
+                    Math.min(chartH, Math.round((d.sales / maxVal) * chartH)),
+                  );
+                  const purchH = Math.max(
+                    0,
+                    Math.min(chartH, Math.round((d.purchases / maxVal) * chartH)),
+                  );
                   const leftPct = Math.min(78, Math.max(8, (cx / 960) * 100 - 8));
                   return (
                     <g
@@ -762,7 +799,17 @@ export const DashboardPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline">
-              {lowStockItems.map((item) => {
+              {lowStockItems.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="px-5 py-6 text-center font-body text-body-sm text-light-on-surface-variant"
+                  >
+                    No low stock alerts right now.
+                  </td>
+                </tr>
+              ) : (
+                lowStockItems.map((item) => {
                 const isCritical = item.availableQty <= 6;
                 return (
                   <tr
@@ -830,7 +877,8 @@ export const DashboardPage: React.FC = () => {
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>
@@ -915,7 +963,17 @@ export const DashboardPage: React.FC = () => {
               </tr>
             </thead>
             <tbody id="tx-table-body" className="divide-y divide-light-outline">
-              {filteredTransactions.map((tx) => (
+              {filteredTransactions.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="px-5 py-6 text-center font-body text-body-sm text-light-on-surface-variant"
+                  >
+                    No transactions recorded yet.
+                  </td>
+                </tr>
+              ) : (
+                filteredTransactions.map((tx) => (
                 <tr
                   key={tx.id}
                   onClick={() => navigate(tx.targetRoute)}
@@ -967,7 +1025,8 @@ export const DashboardPage: React.FC = () => {
                     )}
                   </td>
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>
@@ -1013,7 +1072,17 @@ export const DashboardPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-outline">
-                {topCustomers.map((c) => (
+                {topCustomers.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={4}
+                      className="px-4 py-6 text-center font-body text-body-sm text-light-on-surface-variant"
+                    >
+                      No outstanding customer balances.
+                    </td>
+                  </tr>
+                ) : (
+                  topCustomers.map((c) => (
                   <tr
                     key={c.code}
                     className="hover:bg-light-surface-variant/60 transition-colors duration-state-change"
@@ -1038,7 +1107,8 @@ export const DashboardPage: React.FC = () => {
                       </Link>
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
@@ -1079,7 +1149,17 @@ export const DashboardPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-outline">
-                {payableParties.map((p) => (
+                {payableParties.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={4}
+                      className="px-4 py-6 text-center font-body text-body-sm text-light-on-surface-variant"
+                    >
+                      No outstanding supplier or farmer payables.
+                    </td>
+                  </tr>
+                ) : (
+                  payableParties.map((p) => (
                   <tr
                     key={`${p.type}-${p.name}`}
                     className="hover:bg-light-surface-variant/60 transition-colors duration-state-change"
@@ -1110,7 +1190,8 @@ export const DashboardPage: React.FC = () => {
                       </Link>
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>

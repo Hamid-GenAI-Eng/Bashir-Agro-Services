@@ -2,32 +2,39 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
+import { khataService } from '@/services/khataService';
 import { PaymentMethod } from '@/types/domain';
 import { formatNumber, formatPKR, todayIsoDate } from '@/lib/formatters';
 import { paymentSchema } from '@/lib/validators';
-import { triggerBrowserPrint } from '@/lib/printUtils';
+import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { Drawer } from '@/components/ui/Drawer';
 import { Modal } from '@/components/ui/Modal';
+import { PrintPreviewModal } from '@/components/print/PrintPreviewModal';
+import { ThermalAaratSaleReceipt } from '@/components/print/ThermalAaratSaleReceipt';
 
 interface AaratSaleDetailsDrawerProps {
   saleId: string | null;
   openPayInitially?: boolean;
+  openPrintInitially?: boolean;
   onClose: () => void;
 }
 
 export const AaratSaleDetailsDrawer: React.FC<AaratSaleDetailsDrawerProps> = ({
   saleId,
   openPayInitially = false,
+  openPrintInitially = false,
   onClose,
 }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [reverseOpen, setReverseOpen] = useState(false);
+  const [receiptPrintOpen, setReceiptPrintOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
   const [payAmt, setPayAmt] = useState('');
@@ -42,6 +49,13 @@ export const AaratSaleDetailsDrawer: React.FC<AaratSaleDetailsDrawerProps> = ({
     enabled: Boolean(saleId),
   });
 
+  const { data: customer } = useQuery({
+    queryKey: ['customer', sale?.customerCode],
+    queryFn: () =>
+      sale?.customerCode ? khataService.getCustomer(sale.customerCode) : Promise.resolve(undefined),
+    enabled: Boolean(sale?.customerCode),
+  });
+
   useEffect(() => {
     if (openPayInitially && sale) {
       const rem = Math.max(0, sale.totalAmount - sale.receivedAmount);
@@ -51,6 +65,12 @@ export const AaratSaleDetailsDrawer: React.FC<AaratSaleDetailsDrawerProps> = ({
       }
     }
   }, [openPayInitially, sale]);
+
+  useEffect(() => {
+    if (openPrintInitially && sale) {
+      setReceiptPrintOpen(true);
+    }
+  }, [openPrintInitially, sale]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -171,7 +191,7 @@ export const AaratSaleDetailsDrawer: React.FC<AaratSaleDetailsDrawerProps> = ({
             <div className="flex items-center gap-2 flex-wrap no-print">
               <button
                 type="button"
-                onClick={() => triggerBrowserPrint()}
+                onClick={() => setReceiptPrintOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-light-surface border border-light-outline text-light-on-surface hover:bg-light-background font-label text-label-md cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[16px] text-light-on-surface-variant">
@@ -201,8 +221,7 @@ export const AaratSaleDetailsDrawer: React.FC<AaratSaleDetailsDrawerProps> = ({
                       type="button"
                       onClick={() => {
                         setMoreOpen(false);
-                        triggerBrowserPrint();
-                        showToast(`Prepared PDF receipt for ${sale.id}`, 'info');
+                        setReceiptPrintOpen(true);
                       }}
                       className="w-full px-3.5 py-2 text-left font-body text-body-sm text-light-on-surface hover:bg-light-surface-variant flex items-center gap-2 cursor-pointer"
                     >
@@ -271,7 +290,7 @@ export const AaratSaleDetailsDrawer: React.FC<AaratSaleDetailsDrawerProps> = ({
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => triggerBrowserPrint()}
+                onClick={() => setReceiptPrintOpen(true)}
                 className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface hover:bg-light-background font-label text-label-lg cursor-pointer"
               >
                 Print Receipt
@@ -630,6 +649,20 @@ export const AaratSaleDetailsDrawer: React.FC<AaratSaleDetailsDrawerProps> = ({
           the Aarat Customer Khata receivable.
         </p>
       </Modal>
+
+      <PrintPreviewModal
+        open={receiptPrintOpen}
+        onClose={() => setReceiptPrintOpen(false)}
+        title={`Aarat Sale Receipt — ${sale.id}`}
+        subtitle="80mm thermal receipt formatted for ESC/POS & system thermal printers"
+        pageFormat="thermal"
+      >
+        <ThermalAaratSaleReceipt
+          sale={sale}
+          customer={customer}
+          recordedBy={user?.name}
+        />
+      </PrintPreviewModal>
     </>
   );
 };

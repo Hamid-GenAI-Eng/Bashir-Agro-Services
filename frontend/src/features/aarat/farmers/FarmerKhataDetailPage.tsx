@@ -4,12 +4,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
 import { khataService } from '@/services/khataService';
 import { KhataLedgerEntry, PaymentMethod } from '@/types/domain';
-import { formatPKR, todayIsoDate } from '@/lib/formatters';
+import { formatPKR, roundPKR, todayIsoDate } from '@/lib/formatters';
 import { paymentSchema } from '@/lib/validators';
-import { triggerBrowserPrint } from '@/lib/printUtils';
+import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { Modal } from '@/components/ui/Modal';
 import { Pagination } from '@/components/ui/Pagination';
+import { PrintPreviewModal } from '@/components/print/PrintPreviewModal';
+import { A4FarmerKhataStatement } from '@/components/print/A4FarmerKhataStatement';
 
 const MONTH_MAP: Record<string, string> = {
   Jan: '01',
@@ -40,6 +42,7 @@ export const FarmerKhataDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const { user } = useAuth();
 
   const openPayOnMount = Boolean((location.state as { openPay?: boolean } | null)?.openPay);
 
@@ -79,12 +82,43 @@ export const FarmerKhataDetailPage: React.FC = () => {
     queryFn: () => khataService.listLedgerEntries('farmer', code),
   });
 
+  const { data: allAaratPurchases = [] } = useQuery({
+    queryKey: ['aarat-purchases'],
+    queryFn: () => aaratService.listPurchases(),
+  });
+
+  const unpaidPurchases = useMemo(() => {
+    if (!farmer) return [];
+    return allAaratPurchases
+      .filter((p) => {
+        if (p.farmerCode !== farmer.code || p.status !== 'Posted') return false;
+        const dedTotal = p.deductions.reduce((s, d) => s + roundPKR(d.amount), 0);
+        const net = Math.max(0, roundPKR(p.grossAmount) - dedTotal);
+        return net - roundPKR(p.paidAmount) > 0;
+      })
+      .map((p) => {
+        const dedTotal = p.deductions.reduce((s, d) => s + roundPKR(d.amount), 0);
+        const net = Math.max(0, roundPKR(p.grossAmount) - dedTotal);
+        return {
+          ...p,
+          netPayable: net,
+          remaining: Math.max(0, net - roundPKR(p.paidAmount)),
+        };
+      });
+  }, [allAaratPurchases, farmer]);
+
+  const totalUnpaidPurchaseBills = useMemo(
+    () => unpaidPurchases.reduce((s, p) => s + p.remaining, 0),
+    [unpaidPurchases],
+  );
+  const unbilledOpening = farmer ? Math.max(0, farmer.currentPayable - totalUnpaidPurchaseBills) : 0;
+
   useEffect(() => {
     if (openPayOnMount && farmer) {
-      setPayAmt(String(farmer.currentPayable));
+      setPayAmt(String(unbilledOpening > 0 ? unbilledOpening : 0));
       setPayOpen(true);
     }
-  }, [openPayOnMount, farmer]);
+  }, [openPayOnMount, farmer, unbilledOpening]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -142,14 +176,16 @@ export const FarmerKhataDetailPage: React.FC = () => {
       : farmer.currentPayable;
 
   const parsedPayNum = Math.max(0, Number(payAmt) || 0);
-  const remAfterPay = Math.max(0, farmer.currentPayable - parsedPayNum);
+  const remAfterPay = Math.max(0, unbilledOpening - parsedPayNum);
 
   const handleMakePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setPayErr(null);
-    const parsed = paymentSchema(
-      farmer.currentPayable > 0 ? farmer.currentPayable : undefined,
-    ).safeParse({
+    if (unbilledOpening <= 0) {
+      setPayErr('All farmer bills must be paid directly in the Aarat Purchases module.');
+      return;
+    }
+    const parsed = paymentSchema(unbilledOpening).safeParse({
       amount: payAmt,
       date: payDate,
       method: payMethod,
@@ -170,9 +206,9 @@ export const FarmerKhataDetailPage: React.FC = () => {
       setPayOpen(false);
       setPayAmt('');
       setPayRef('');
-      showToast(`Paid ${formatPKR(parsed.data.amount)} to ${farmer.name}!`, 'success');
+      showToast(`Settled ${formatPKR(parsed.data.amount)} of ${farmer.name}'s opening balance!`, 'success');
     } catch (err) {
-      setPayErr(err instanceof Error ? err.message : 'Unable to record farmer payment');
+      setPayErr(err instanceof Error ? err.message : 'Unable to record opening balance settlement');
     }
   };
 
@@ -222,7 +258,7 @@ export const FarmerKhataDetailPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setPayAmt(String(farmer.currentPayable));
+                setPayAmt(String(unbilledOpening));
                 setPayErr(null);
                 setPayOpen(true);
               }}
@@ -297,10 +333,26 @@ export const FarmerKhataDetailPage: React.FC = () => {
           </div>
           <div className="flex flex-col gap-0.5">
             <span className="font-label text-label-sm text-light-on-surface-variant">
+              Father / Guardian
+            </span>
+            <span className="font-body text-body-md text-light-on-surface">
+              {farmer.fatherName || '—'}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <span className="font-label text-label-sm text-light-on-surface-variant">
               Phone Number
             </span>
             <span className="font-body text-body-md text-light-on-surface tabular-nums">
               {farmer.phone}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <span className="font-label text-label-sm text-light-on-surface-variant">
+              CNIC
+            </span>
+            <span className="font-body text-body-md text-light-on-surface tabular-nums">
+              {farmer.cnic || '—'}
             </span>
           </div>
           <div className="flex flex-col gap-0.5">
@@ -311,10 +363,24 @@ export const FarmerKhataDetailPage: React.FC = () => {
           </div>
           <div className="flex flex-col gap-0.5">
             <span className="font-label text-label-sm text-light-on-surface-variant">
+              Tehsil / District
+            </span>
+            <span className="font-body text-body-md text-light-on-surface">
+              {farmer.tehsil || '—'}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <span className="font-label text-label-sm text-light-on-surface-variant">
               Last Purchase
             </span>
             <span className="font-body text-body-md text-light-on-surface tabular-nums">
               {farmer.lastPurchase}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <span className="font-label text-label-sm text-light-on-surface-variant">Notes</span>
+            <span className="font-body text-body-md text-light-on-surface">
+              {farmer.notes || '—'}
             </span>
           </div>
         </div>
@@ -674,169 +740,215 @@ export const FarmerKhataDetailPage: React.FC = () => {
       </section>
 
       {/* Make Payment Modal */}
+      {/* Farmer Bills & Opening Balance Payment Modal */}
       <Modal
         open={payOpen}
         onClose={() => setPayOpen(false)}
-        title="Make Payment to Farmer"
-        maxWidthClass="max-w-lg"
+        title={`Pay Farmer — ${farmer.name}`}
+        maxWidthClass="max-w-xl"
       >
-        <form onSubmit={handleMakePayment} className="flex flex-col gap-4">
-          {payErr && (
-            <div className="px-3 py-2 rounded bg-error-95 text-error-30 font-body text-body-sm">
-              {payErr}
+        <div className="flex flex-col gap-5">
+          <div className="px-4 py-3 rounded bg-primary-99 border border-light-primary/25 text-light-on-primary-container font-body text-body-sm">
+            Farmer payments for commodity purchases must be recorded in the{' '}
+            <strong>Aarat Purchases</strong> module so each purchase invoice updates automatically.
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <h3 className="font-label text-label-lg text-light-on-surface">
+                Unpaid Aarat Purchases ({unpaidPurchases.length})
+              </h3>
+              <span className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                Total Bills Due: {formatPKR(totalUnpaidPurchaseBills)}
+              </span>
+            </div>
+            {unpaidPurchases.length === 0 ? (
+              <div className="p-3.5 rounded bg-light-surface-variant border border-light-outline font-body text-body-sm text-light-on-surface-variant">
+                No unpaid Aarat purchases found for {farmer.name}.
+              </div>
+            ) : (
+              <div className="max-h-56 overflow-y-auto divide-y divide-light-outline border border-light-outline rounded">
+                {unpaidPurchases.map((p) => (
+                  <div
+                    key={p.id}
+                    className="p-3 flex items-center justify-between gap-3 bg-light-surface hover:bg-light-surface-variant/60"
+                  >
+                    <div className="flex flex-col">
+                      <span className="font-label text-label-lg text-light-on-surface tabular-nums">
+                        {p.id} · {p.commodityName}
+                      </span>
+                      <span className="font-body text-body-sm text-light-on-surface-variant">
+                        {p.date} · Net {formatPKR(p.netPayable)} · Paid {formatPKR(p.paidAmount)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
+                        {formatPKR(p.remaining)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPayOpen(false);
+                          navigate(`/aarat/purchases/${p.id}`, { state: { openPay: true } });
+                        }}
+                        className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-primary-teal/90 font-label text-label-md cursor-pointer whitespace-nowrap"
+                      >
+                        Pay Purchase →
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {unbilledOpening > 0 ? (
+            <form onSubmit={handleMakePayment} className="pt-4 border-t border-light-outline flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-label text-label-lg text-light-on-surface">
+                  Settle Brought-Forward Opening Balance
+                </h3>
+                <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
+                  {formatPKR(unbilledOpening)}
+                </span>
+              </div>
+
+              {payErr && (
+                <div className="px-3 py-2 rounded bg-error-95 text-error-30 font-body text-body-sm">
+                  {payErr}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="pay-date"
+                    className="block font-label text-label-lg text-light-on-surface mb-1.5"
+                  >
+                    Payment Date
+                  </label>
+                  <input
+                    id="pay-date"
+                    type="date"
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="pay-amount"
+                    className="block font-label text-label-lg text-light-on-surface mb-1.5"
+                  >
+                    Amount (PKR)
+                  </label>
+                  <input
+                    id="pay-amount"
+                    type="number"
+                    min={1}
+                    max={unbilledOpening}
+                    value={payAmt}
+                    onChange={(e) => setPayAmt(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="pay-method"
+                    className="block font-label text-label-lg text-light-on-surface mb-1.5"
+                  >
+                    Method
+                  </label>
+                  <select
+                    id="pay-method"
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                    className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+                  >
+                    <option value="Cash">Cash</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Easypaisa">Easypaisa</option>
+                    <option value="JazzCash">JazzCash</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="pay-ref"
+                    className="block font-label text-label-lg text-light-on-surface mb-1.5"
+                  >
+                    Reference (Optional)
+                  </label>
+                  <input
+                    id="pay-ref"
+                    type="text"
+                    value={payRef}
+                    onChange={(e) => setPayRef(e.target.value)}
+                    placeholder="Receipt or bank ref..."
+                    className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded bg-light-surface-variant border border-light-outline grid grid-cols-3 gap-3">
+                <div>
+                  <span className="block font-label text-label-sm text-light-on-surface-variant">
+                    Opening Remaining
+                  </span>
+                  <span className="font-headline text-headline-sm text-light-on-surface tabular-nums">
+                    {formatPKR(unbilledOpening)}
+                  </span>
+                </div>
+                <div>
+                  <span className="block font-label text-label-sm text-light-on-surface-variant">
+                    Settlement
+                  </span>
+                  <span className="font-headline text-headline-sm text-light-on-secondary-container tabular-nums">
+                    {formatPKR(parsedPayNum)}
+                  </span>
+                </div>
+                <div>
+                  <span className="block font-label text-label-sm text-light-on-surface-variant">
+                    Opening After
+                  </span>
+                  <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
+                    {formatPKR(remAfterPay)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPayOpen(false)}
+                  className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface font-label text-label-lg cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded bg-light-primary text-light-on-primary font-label text-label-lg cursor-pointer"
+                >
+                  Settle Opening Balance
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setPayOpen(false)}
+                className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface font-label text-label-lg cursor-pointer"
+              >
+                Close
+              </button>
             </div>
           )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="pay-frm-name"
-                className="block font-label text-label-md text-light-on-surface-variant mb-1"
-              >
-                Farmer Name
-              </label>
-              <input
-                id="pay-frm-name"
-                type="text"
-                value={farmer.name}
-                readOnly
-                className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-label text-label-lg cursor-default"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="pay-cur-payable"
-                className="block font-label text-label-md text-light-on-surface-variant mb-1"
-              >
-                Current Payable
-              </label>
-              <input
-                id="pay-cur-payable"
-                type="text"
-                value={formatPKR(farmer.currentPayable)}
-                readOnly
-                className="w-full px-3.5 py-2 rounded bg-light-surface-variant border border-light-outline text-tertiary-40 font-headline text-headline-sm tabular-nums cursor-default"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="pay-date"
-                className="block font-label text-label-lg text-light-on-surface mb-1.5"
-              >
-                Payment Date
-              </label>
-              <input
-                id="pay-date"
-                type="date"
-                value={payDate}
-                onChange={(e) => setPayDate(e.target.value)}
-                required
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="pay-amount"
-                className="block font-label text-label-lg text-light-on-surface mb-1.5"
-              >
-                Amount (PKR)
-              </label>
-              <input
-                id="pay-amount"
-                type="number"
-                min={1}
-                value={payAmt}
-                onChange={(e) => setPayAmt(e.target.value)}
-                required
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md tabular-nums"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="pay-method"
-                className="block font-label text-label-lg text-light-on-surface mb-1.5"
-              >
-                Method
-              </label>
-              <select
-                id="pay-method"
-                value={payMethod}
-                onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-              >
-                <option value="Cash">Cash</option>
-                <option value="Bank Transfer">Bank Transfer</option>
-                <option value="Easypaisa">Easypaisa</option>
-                <option value="JazzCash">JazzCash</option>
-              </select>
-            </div>
-            <div>
-              <label
-                htmlFor="pay-ref"
-                className="block font-label text-label-lg text-light-on-surface mb-1.5"
-              >
-                Reference (Optional)
-              </label>
-              <input
-                id="pay-ref"
-                type="text"
-                value={payRef}
-                onChange={(e) => setPayRef(e.target.value)}
-                placeholder="Receipt or bank ref..."
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-              />
-            </div>
-          </div>
-
-          <div className="p-3.5 rounded bg-light-surface-variant border border-light-outline grid grid-cols-3 gap-3">
-            <div>
-              <span className="block font-label text-label-sm text-light-on-surface-variant">
-                Current Payable
-              </span>
-              <span className="font-headline text-headline-sm text-light-on-surface tabular-nums">
-                {formatPKR(farmer.currentPayable)}
-              </span>
-            </div>
-            <div>
-              <span className="block font-label text-label-sm text-light-on-surface-variant">
-                Payment
-              </span>
-              <span className="font-headline text-headline-sm text-light-on-secondary-container tabular-nums">
-                {formatPKR(parsedPayNum)}
-              </span>
-            </div>
-            <div>
-              <span className="block font-label text-label-sm text-light-on-surface-variant">
-                Remaining
-              </span>
-              <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
-                {formatPKR(remAfterPay)}
-              </span>
-            </div>
-          </div>
-
-          <div className="pt-2 flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={() => setPayOpen(false)}
-              className="px-4 py-2 rounded bg-light-surface border border-light-outline text-light-on-surface font-label text-label-lg cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded bg-light-primary text-light-on-primary font-label text-label-lg cursor-pointer"
-            >
-              Confirm Payment
-            </button>
-          </div>
-        </form>
+        </div>
       </Modal>
 
       {/* Transaction Details Modal */}
@@ -883,113 +995,22 @@ export const FarmerKhataDetailPage: React.FC = () => {
         )}
       </Modal>
 
-      {/* Printable Farmer Khata Statement */}
-      <Modal
+      {/* Printable A4 Farmer Khata Statement */}
+      <PrintPreviewModal
         open={printOpen}
         onClose={() => setPrintOpen(false)}
-        title="Printable Farmer Khata Statement"
-        maxWidthClass="max-w-2xl"
-        printable
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => triggerBrowserPrint()}
-              className="px-4 py-2 rounded bg-light-surface border border-light-outline font-label text-label-lg cursor-pointer"
-            >
-              Print
-            </button>
-            <button
-              type="button"
-              onClick={() => setPrintOpen(false)}
-              className="px-4 py-2 rounded bg-light-primary text-light-on-primary font-label text-label-lg cursor-pointer"
-            >
-              Done
-            </button>
-          </>
-        }
+        title="Farmer Khata Statement (A4)"
+        subtitle={`${farmer.name} (${farmer.code}) · ${appliedFilters.from} to ${appliedFilters.to}`}
+        pageFormat="a4"
       >
-        <div className="flex flex-col gap-4">
-          <div className="flex items-start justify-between border-b border-light-outline pb-4">
-            <div>
-              <p className="font-headline text-headline-md text-light-on-surface">
-                Bashir Agro Services — Aarat Trading
-              </p>
-              <p className="font-body text-body-sm text-light-on-surface-variant">
-                Farmer Khata Statement · {fromDate} – {toDate}
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="font-label text-label-lg text-light-on-surface">
-                {farmer.name} ({farmer.code})
-              </p>
-              <p className="font-body text-body-sm text-light-on-surface-variant">
-                {farmer.phone} · {farmer.village}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3 p-3 rounded bg-light-surface-variant border border-light-outline">
-            <div>
-              <span className="block font-label text-label-sm text-light-on-surface-variant">
-                Opening
-              </span>
-              <span className="font-headline text-headline-sm tabular-nums">
-                {formatPKR(farmer.openingBalance)}
-              </span>
-            </div>
-            <div>
-              <span className="block font-label text-label-sm text-light-on-surface-variant">
-                Debit / Credit
-              </span>
-              <span className="font-headline text-headline-sm tabular-nums">
-                {sumDebit.toLocaleString('en-US')} / {sumCredit.toLocaleString('en-US')}
-              </span>
-            </div>
-            <div className="text-right">
-              <span className="block font-label text-label-sm text-light-on-surface-variant">
-                Closing Payable
-              </span>
-              <span className="font-headline text-headline-sm text-tertiary-40 tabular-nums">
-                {formatPKR(closingBalance)}
-              </span>
-            </div>
-          </div>
-
-          <div className="border border-light-outline rounded overflow-hidden">
-            <table className="w-full text-left border-collapse text-body-sm">
-              <thead className="bg-light-surface-variant border-b border-light-outline">
-                <tr>
-                  <th className="px-3 py-2">Date</th>
-                  <th className="px-3 py-2">Ref</th>
-                  <th className="px-3 py-2">Description</th>
-                  <th className="px-3 py-2 text-right">Debit</th>
-                  <th className="px-3 py-2 text-right">Credit</th>
-                  <th className="px-3 py-2 text-right">Balance</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-light-outline">
-                {filteredEntries.map((e) => (
-                  <tr key={e.id}>
-                    <td className="px-3 py-2">{e.date}</td>
-                    <td className="px-3 py-2 font-medium">{e.reference}</td>
-                    <td className="px-3 py-2">{e.description}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {e.debit ? formatPKR(e.debit) : '—'}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {e.credit ? formatPKR(e.credit) : '—'}
-                    </td>
-                    <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                      {formatPKR(e.runningBalance)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </Modal>
+        <A4FarmerKhataStatement
+          farmer={farmer}
+          entries={filteredEntries}
+          fromDate={appliedFilters.from}
+          toDate={appliedFilters.to}
+          generatedBy={user?.name}
+        />
+      </PrintPreviewModal>
     </>
   );
 };

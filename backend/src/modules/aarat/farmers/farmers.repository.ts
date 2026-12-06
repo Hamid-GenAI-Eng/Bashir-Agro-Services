@@ -1,9 +1,10 @@
-import { desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { getDb, withTransaction, type DbExecutor } from '../../../core/database/db.js';
 import {
   aaratFarmerKhataEntries,
   aaratFarmerPayments,
   aaratFarmers,
+  aaratPurchases,
 } from '../../../core/database/schema/index.js';
 import { toMoneyNumber } from '../../../shared/money/money.js';
 import { formatDisplayDate, toIsoDate } from '../../../shared/types/common.js';
@@ -140,6 +141,16 @@ export class DrizzleFarmersRepository {
       throw new Error('Failed to update farmer.');
     }
     return toStoredFarmer(updated);
+  }
+
+  async sumPostedUnpaidPurchases(farmerId: string): Promise<string> {
+    const rows = await this.db
+      .select({
+        unpaid: sql<string>`COALESCE(SUM(${aaratPurchases.netPayable} - ${aaratPurchases.paidAmount}), '0.00')`,
+      })
+      .from(aaratPurchases)
+      .where(and(eq(aaratPurchases.farmerId, farmerId), eq(aaratPurchases.status, 'Posted')));
+    return rows[0]?.unpaid ?? '0.00';
   }
 
   async updatePayableAndLastPurchase(

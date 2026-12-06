@@ -101,19 +101,15 @@ export const StockManagementPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              const target = products[0];
-              if (target) navigate(`/stock/${target.code}`, { state: { openAdjustment: true } });
-            }}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-light-surface text-light-on-surface border border-light-outline hover:bg-light-surface-variant whitespace-nowrap transition-colors duration-state-change cursor-pointer"
+          <Link
+            to="/purchases/new"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-light-surface text-light-on-surface border border-light-outline hover:bg-light-surface-variant whitespace-nowrap transition-colors duration-state-change"
           >
             <span className="material-symbols-outlined text-[18px] text-light-on-surface-variant">
-              tune
+              shopping_bag
             </span>
-            <span className="font-label text-label-lg">Stock Adjustment</span>
-          </button>
+            <span className="font-label text-label-lg">Add Stock via Purchase</span>
+          </Link>
 
           <Link
             to="/stock/new"
@@ -415,7 +411,7 @@ export const StockManagementPage: React.FC = () => {
                           },
                           {
                             icon: 'tune',
-                            label: 'Adjust Stock',
+                            label: 'Write Off / Reduce Stock',
                             onClick: () =>
                               navigate(`/stock/${p.code}`, { state: { openAdjustment: true } }),
                           },

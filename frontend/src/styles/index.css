@@ -2,6 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer utilities {
+  /* Prevent Tailwind px-* / pr-* utilities from shrinking @tailwindcss/forms chevron gutter */
+  select:not([multiple]) {
+    padding-right: 2.35rem !important;
+    background-position: right 0.6rem center;
+  }
+}
+
 .material-symbols-outlined,
 .material-symbols-rounded,
 .material-symbols-sharp,
@@ -128,6 +136,18 @@
     border: none !important;
     width: 100% !important;
     max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  body.has-print-portal #root {
+    display: none !important;
+  }
+  #print-sheet-portal {
+    display: flex !important;
+    justify-content: center;
+    align-items: flex-start;
+    width: 100% !important;
+    background: #ffffff !important;
     padding: 0 !important;
     margin: 0 !important;
   }

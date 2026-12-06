@@ -8,6 +8,7 @@ import {
   customerCodeParamSchema,
   customerLedgerQuerySchema,
   receiveCustomerPaymentSchema,
+  updateCustomerSchema,
 } from './customers.schema.js';
 import { defaultCustomersService, type CustomersService } from './customers.service.js';
 
@@ -20,6 +21,17 @@ export function createCustomersRouter(
   router.get('/', validateQuery(paginationQuerySchema), controller.list);
   router.post('/', optionalIdempotency, validateBody(createCustomerSchema), controller.create);
   router.get('/:code', validateParams(customerCodeParamSchema), controller.getOne);
+  router.put(
+    '/:code',
+    validateParams(customerCodeParamSchema),
+    validateBody(updateCustomerSchema),
+    controller.update,
+  );
+  router.patch(
+    '/:code/toggle-status',
+    validateParams(customerCodeParamSchema),
+    controller.toggleStatus,
+  );
   router.post(
     '/:code/payments',
     optionalIdempotency,

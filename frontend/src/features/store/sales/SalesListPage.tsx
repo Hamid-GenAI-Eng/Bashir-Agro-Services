@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { salesService } from '@/services/salesService';
 import { formatPKR } from '@/lib/formatters';
-import { triggerBrowserPrint } from '@/lib/printUtils';
 import { SaleRecord } from '@/types/domain';
 import { RowContextMenu } from '@/components/ui/RowContextMenu';
 import { Pagination } from '@/components/ui/Pagination';
@@ -14,6 +13,7 @@ export const SalesListPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const openPayOnMount = Boolean((location.state as { openPay?: boolean } | null)?.openPay);
+  const openPrintOnMount = Boolean((location.state as { openPrint?: boolean } | null)?.openPrint);
 
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('month');
@@ -469,10 +469,8 @@ export const SalesListPage: React.FC = () => {
                           {
                             icon: 'print',
                             label: 'Print Invoice',
-                            onClick: () => {
-                              navigate(`/sales/${sale.id}`);
-                              window.setTimeout(() => triggerBrowserPrint(), 150);
-                            },
+                            onClick: () =>
+                              navigate(`/sales/${sale.id}`, { state: { openPrint: true } }),
                           },
                         ]}
                       />
@@ -511,6 +509,7 @@ export const SalesListPage: React.FC = () => {
       <SaleDetailsDrawer
         saleId={drawerSaleId ?? null}
         openReceiveInitially={openPayOnMount}
+        openPrintInitially={openPrintOnMount}
         onClose={() => navigate('/sales')}
       />
     </>

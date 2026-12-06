@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { aaratService } from '@/services/aaratService';
-import { partySchema } from '@/lib/validators';
+import { farmerPartySchema } from '@/lib/validators';
 import { todayIsoDate } from '@/lib/formatters';
 import { useToast } from '@/contexts/ToastContext';
 
@@ -22,7 +22,7 @@ export const FarmerFormPage: React.FC = () => {
 
   const [name, setName] = useState('');
   const [fatherName, setFatherName] = useState('');
-  const [farmerCode] = useState(editCode || 'FRM-007');
+  const [farmerCode] = useState(editCode || 'Auto-generated');
   const [phone, setPhone] = useState('');
   const [cnic, setCnic] = useState('');
   const [status, setStatus] = useState<'Active' | 'Inactive'>('Active');
@@ -49,11 +49,15 @@ export const FarmerFormPage: React.FC = () => {
 
   const handleSave = async (andAnother: boolean) => {
     setErrMsg(null);
-    const parsed = partySchema.safeParse({
+    const parsed = farmerPartySchema.safeParse({
       name,
+      fatherName,
+      cnic,
       phone,
-      villageOrAddress: village,
+      village,
+      tehsil,
       openingBalance,
+      status,
       notes,
     });
     if (!parsed.success) {
@@ -64,13 +68,14 @@ export const FarmerFormPage: React.FC = () => {
       await aaratService.saveFarmer({
         code: editCode,
         name: parsed.data.name,
-        ...(fatherName.trim() ? { fatherName: fatherName.trim() } : {}),
-        ...(cnic.trim() ? { cnic: cnic.trim() } : {}),
+        ...(parsed.data.fatherName ? { fatherName: parsed.data.fatherName } : {}),
+        ...(parsed.data.cnic ? { cnic: parsed.data.cnic } : {}),
         phone: parsed.data.phone,
-        village: parsed.data.villageOrAddress || 'Okara',
-        ...(tehsil.trim() ? { tehsil: tehsil.trim() } : {}),
+        village: parsed.data.village,
+        ...(parsed.data.tehsil ? { tehsil: parsed.data.tehsil } : {}),
         openingBalance: parsed.data.openingBalance,
-        status,
+        ...(!isEdit && parsed.data.openingBalance > 0 ? { openingDate: asOfDate } : {}),
+        status: parsed.data.status,
         notes: parsed.data.notes,
       });
     } catch (err) {

@@ -13,6 +13,7 @@ export const AaratSalesPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const openPayOnMount = Boolean((location.state as { openPay?: boolean } | null)?.openPay);
+  const openPrintOnMount = Boolean((location.state as { openPrint?: boolean } | null)?.openPrint);
 
   const [search, setSearch] = useState('');
   const [cmdFilter, setCmdFilter] = useState('all');
@@ -501,6 +502,12 @@ export const AaratSalesPage: React.FC = () => {
                               onClick: () => navigate(`/aarat/sales/${s.id}`),
                             },
                             {
+                              icon: 'print',
+                              label: 'Print Receipt',
+                              onClick: () =>
+                                navigate(`/aarat/sales/${s.id}`, { state: { openPrint: true } }),
+                            },
+                            {
                               icon: 'edit',
                               label: 'Edit Aarat Sale',
                               onClick: () => navigate(`/aarat/sales/${s.id}/edit`),
@@ -549,6 +556,7 @@ export const AaratSalesPage: React.FC = () => {
       <AaratSaleDetailsDrawer
         saleId={drawerId ?? null}
         openPayInitially={openPayOnMount}
+        openPrintInitially={openPrintOnMount}
         onClose={() => navigate('/aarat/sales')}
       />
     </>

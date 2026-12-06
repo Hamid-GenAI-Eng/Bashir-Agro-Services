@@ -28,10 +28,7 @@ export const CommodityDetailPage: React.FC = () => {
   const [dateFilter, setDateFilter] = useState('all');
   const [page, setPage] = useState(1);
 
-  // Adjustment modal fields
-  const [adjMode, setAdjMode] = useState<
-    'Reduce Stock (−)' | 'Add Stock (+)' | 'Set Exact Quantity'
-  >('Reduce Stock (−)');
+  // Adjustment modal fields (Reduce-only for shrinkage/loss write-offs)
   const [adjQty, setAdjQty] = useState('5');
   const [adjReason, setAdjReason] = useState('Moisture Shrinkage / Dryage');
   const [adjDate, setAdjDate] = useState(() => todayIsoDate());
@@ -62,6 +59,15 @@ export const CommodityDetailPage: React.FC = () => {
     return () => document.removeEventListener('click', onOut);
   }, [moreOpen]);
 
+  const availableMonths = useMemo(() => {
+    const months = new Set<string>();
+    movements.forEach((m) => {
+      const parts = m.date.trim().split(/\s+/);
+      if (parts.length === 3) months.add(`${parts[1]} ${parts[2]}`);
+    });
+    return Array.from(months);
+  }, [movements]);
+
   const filteredMovements = useMemo(() => {
     const q = refSearch.trim().toLowerCase();
     return movements.filter((m) => {
@@ -71,9 +77,7 @@ export const CommodityDetailPage: React.FC = () => {
         m.partyOrDescription.toLowerCase().includes(q);
       const okType = typeFilter === 'all' || m.type === typeFilter;
       const okDate =
-        dateFilter === 'all' ||
-        (dateFilter === 'dec' && m.date.toLowerCase().includes('dec')) ||
-        (dateFilter === 'nov' && m.date.toLowerCase().includes('nov'));
+        dateFilter === 'all' || m.date.toLowerCase().includes(dateFilter.toLowerCase());
       return okQ && okType && okDate;
     });
   }, [movements, refSearch, typeFilter, dateFilter]);
@@ -132,7 +136,7 @@ export const CommodityDetailPage: React.FC = () => {
     e.preventDefault();
     setAdjErr(null);
     const parsed = stockAdjustmentSchema.safeParse({
-      type: adjMode,
+      type: 'Reduce Stock (−)',
       quantity: adjQty,
       reason: adjReason,
     });
@@ -140,15 +144,19 @@ export const CommodityDetailPage: React.FC = () => {
       setAdjErr(parsed.error.issues[0]?.message || 'Invalid adjustment');
       return;
     }
-    await aaratService.adjustCommodity(
-      commodity.code,
-      parsed.data.type,
-      parsed.data.quantity,
-      parsed.data.reason,
-    );
-    await queryClient.invalidateQueries();
-    setAdjOpen(false);
-    showToast('Commodity stock adjustment saved to ledger', 'success');
+    try {
+      await aaratService.adjustCommodity(
+        commodity.code,
+        'Reduce Stock (−)',
+        parsed.data.quantity,
+        parsed.data.reason,
+      );
+      await queryClient.invalidateQueries();
+      setAdjOpen(false);
+      showToast('Commodity shrinkage / loss write-off saved to ledger', 'success');
+    } catch (err) {
+      setAdjErr(err instanceof Error ? err.message : 'Unable to save commodity stock reduction');
+    }
   };
 
   const handleExportCsv = () => {
@@ -260,7 +268,7 @@ export const CommodityDetailPage: React.FC = () => {
               className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-light-primary text-light-on-primary hover:bg-primary-teal/90 whitespace-nowrap cursor-pointer"
             >
               <span className="material-symbols-outlined text-[18px]">tune</span>
-              <span className="font-label text-label-lg">Stock Adjustment</span>
+              <span className="font-label text-label-lg">Shrinkage / Loss Write-Off</span>
             </button>
 
             <div ref={moreRef} className="relative">
@@ -688,8 +696,11 @@ export const CommodityDetailPage: React.FC = () => {
                 className="px-3 py-1.5 rounded bg-light-surface border border-light-outline text-light-on-surface font-label text-label-md"
               >
                 <option value="all">All Dates</option>
-                <option value="dec">Dec 2026</option>
-                <option value="nov">Nov 2026</option>
+                {availableMonths.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
               </select>
 
               {(refSearch || typeFilter !== 'all' || dateFilter !== 'all') && (
@@ -906,22 +917,15 @@ export const CommodityDetailPage: React.FC = () => {
                 htmlFor="adj-dir"
                 className="block font-label text-label-lg text-light-on-surface mb-1.5"
               >
-                Direction
+                Adjustment Type
               </label>
-              <select
+              <input
                 id="adj-dir"
-                value={adjMode}
-                onChange={(e) =>
-                  setAdjMode(
-                    e.target.value as 'Reduce Stock (−)' | 'Add Stock (+)' | 'Set Exact Quantity',
-                  )
-                }
-                className="w-full px-3.5 py-2.5 rounded bg-light-surface-variant border border-light-outline text-light-on-surface font-body text-body-md"
-              >
-                <option value="Reduce Stock (−)">Decrease (−)</option>
-                <option value="Add Stock (+)">Increase (+)</option>
-                <option value="Set Exact Quantity">Set Exact Quantity</option>
-              </select>
+                type="text"
+                readOnly
+                value="Reduce Stock (−)"
+                className="w-full px-3.5 py-2.5 rounded bg-light-background border border-light-outline text-light-on-surface-variant font-body text-body-md cursor-not-allowed"
+              />
             </div>
             <div>
               <label

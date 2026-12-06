@@ -7,15 +7,47 @@ export const loginSchema = z.object({
 });
 
 export const partySchema = z.object({
-  name: z.string().trim().min(2, 'Name is required').max(120),
+  name: z.string().trim().min(2, 'Name is required').max(140),
   phone: z
     .string()
     .trim()
     .min(7, 'Valid phone number is required')
-    .max(20),
-  villageOrAddress: z.string().trim().max(200).optional().default(''),
+    .max(30),
+  villageOrAddress: z.string().trim().max(240).optional().default(''),
   openingBalance: z.coerce.number().min(0, 'Opening balance cannot be negative').max(999999999),
-  notes: z.string().trim().max(500).optional().default(''),
+  notes: z.string().trim().max(1000).optional().default(''),
+});
+
+export const supplierPartySchema = z.object({
+  name: z.string().trim().min(2, 'Supplier name is required').max(140),
+  contactPerson: z.string().trim().max(120).optional().default(''),
+  phone: z.string().trim().min(7, 'Valid phone number is required').max(30),
+  address: z.string().trim().min(2, 'City / Address is required').max(240),
+  openingBalance: z.coerce.number().min(0, 'Opening balance cannot be negative').max(999999999).default(0),
+  status: z.enum(['Active', 'Inactive']).default('Active'),
+  notes: z.string().trim().max(1000).optional().default(''),
+});
+
+export const customerPartySchema = z.object({
+  name: z.string().trim().min(2, 'Customer name is required').max(140),
+  phone: z.string().trim().min(7, 'Valid phone number is required').max(30),
+  address: z.string().trim().min(2, 'City / Mandi address is required').max(240),
+  openingBalance: z.coerce.number().min(0, 'Opening Store balance cannot be negative').max(999999999).default(0),
+  openingAaratBalance: z.coerce.number().min(0, 'Opening Aarat balance cannot be negative').max(999999999).default(0),
+  status: z.enum(['Active', 'Inactive']).default('Active'),
+  notes: z.string().trim().max(1000).optional().default(''),
+});
+
+export const farmerPartySchema = z.object({
+  name: z.string().trim().min(2, 'Farmer name is required').max(140),
+  fatherName: z.string().trim().max(140).optional().default(''),
+  cnic: z.string().trim().max(24).optional().default(''),
+  phone: z.string().trim().min(7, 'Valid phone number is required').max(30),
+  village: z.string().trim().min(2, 'Village / Chak is required').max(180),
+  tehsil: z.string().trim().max(120).optional().default(''),
+  openingBalance: z.coerce.number().min(0, 'Opening balance cannot be negative').max(999999999).default(0),
+  status: z.enum(['Active', 'Inactive']).default('Active'),
+  notes: z.string().trim().max(1000).optional().default(''),
 });
 
 export const paymentSchema = (maxAllowed?: number) =>
@@ -44,8 +76,8 @@ export const paymentSchema = (maxAllowed?: number) =>
   });
 
 export const stockAdjustmentSchema = z.object({
-  type: z.enum(['Add Stock (+)', 'Reduce Stock (−)', 'Set Exact Quantity']),
-  quantity: z.coerce.number().min(0, 'Quantity must be zero or positive'),
+  type: z.enum(['Reduce Stock (−)']),
+  quantity: z.coerce.number().positive('Reduction quantity must be greater than zero'),
   reason: z.string().trim().min(2, 'Reason is required').max(160),
   notes: z.string().trim().max(300).optional().default(''),
 });
@@ -60,7 +92,6 @@ export const productSchema = z.object({
   purchasePrice: z.coerce.number().min(0, 'Purchase price cannot be negative'),
   salePrice: z.coerce.number().min(0, 'Sale price cannot be negative'),
   minStock: z.coerce.number().min(0, 'Minimum alert threshold cannot be negative'),
-  openingQty: z.coerce.number().min(0, 'Opening quantity cannot be negative'),
 });
 
 export const commoditySchema = z.object({

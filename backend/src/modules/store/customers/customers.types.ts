@@ -10,6 +10,7 @@ export interface CustomerDto {
   phone: string;
   address: string;
   openingStoreBalance: number;
+  openingAaratBalance: number;
   storeBalance: number;
   aaratBalance: number;
   lastTx: string;
@@ -47,6 +48,15 @@ export interface CreateCustomerRecordInput {
   storeBalance: string;
   aaratBalance: string;
   lastTxDate: Date | null;
+  status: EntityStatus;
+  notes: string | null;
+}
+
+export interface UpdateCustomerRecordInput {
+  initials: string;
+  name: string;
+  phone: string;
+  address: string;
   status: EntityStatus;
   notes: string | null;
 }

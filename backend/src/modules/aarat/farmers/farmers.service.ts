@@ -70,6 +70,8 @@ export class FarmersService {
       const openingStr = toDbMoney(input.openingBalance, 'openingBalance');
       const now = new Date();
       const hasOpening = compareDecimal(openingStr, 0) > 0;
+      const openingDate = input.openingDate ?? toIsoDate(now);
+      const openingTs = new Date(`${openingDate}T12:00:00Z`);
 
       const created = await txRepo.create({
         code,
@@ -82,7 +84,7 @@ export class FarmersService {
         tehsil: input.tehsil ?? null,
         openingBalance: openingStr,
         currentPayable: openingStr,
-        lastPurchaseDate: hasOpening ? now : null,
+        lastPurchaseDate: hasOpening ? openingTs : null,
         status: input.status,
         notes: input.notes ?? null,
       });
@@ -90,7 +92,7 @@ export class FarmersService {
       if (hasOpening) {
         await txRepo.createKhataEntry({
           farmerId: created.id,
-          entryDate: toIsoDate(now),
+          entryDate: openingDate,
           referenceNo: code,
           entryType: 'Opening',
           description: 'Opening farmer payable balance',
@@ -148,6 +150,19 @@ export class FarmersService {
         );
       }
 
+      const unpaidAaratPurchases = await txRepo.sumPostedUnpaidPurchases(farmer.id);
+      const unbilledOpening = subMoney(farmer.currentPayable, unpaidAaratPurchases);
+      if (unbilledOpening.lte(0)) {
+        throw new ConflictError(
+          'Farmer payments against Aarat purchases must be recorded in the Aarat Purchases module so purchase bills update automatically.',
+        );
+      }
+      if (compareDecimal(amountStr, unbilledOpening) > 0) {
+        throw new ConflictError(
+          `Only PKR ${toDbMoney(unbilledOpening)} of brought-forward opening balance can be settled directly. Pay the remaining PKR ${unpaidAaratPurchases} in the Aarat Purchases module.`,
+        );
+      }
+
       const nextBalance = toDbMoney(subMoney(farmer.currentPayable, amountStr));
       const paymentNo = await nextDocumentSequence(tx, 'PAY', { padLength: 4 });
       const ref = input.reference || paymentNo;
@@ -170,7 +185,7 @@ export class FarmersService {
         entryDate: input.date,
         referenceNo: ref,
         entryType: 'Payment',
-        description: `Farmer payout via ${input.method}`,
+        description: `Opening balance settlement via ${input.method}`,
         deductions: '0.00',
         debit: amountStr,
         credit: '0.00',
